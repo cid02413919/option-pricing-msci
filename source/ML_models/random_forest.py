@@ -9,7 +9,7 @@ The idea:
 Steps in this script:
   1. Load the SPX option data (from source/data if saved, otherwise from WRDS)
   2. Keep only calls and clean the data
-  3. Choose the features (inputs, X) and the target (what we predict, y)
+    3. Choose the features (inputs, X) and the future target (what we predict, y)
   4. Walk-forward test: price each month with a forest trained only on earlier months
   5. Measure how good the predictions are
   6. Plot predicted vs actual prices
@@ -33,9 +33,9 @@ from classical_models.black_scholes.bs_funcs import black_scholes_call
 
 # ---- What the forest predicts: every target set to True is run ----
 PREDICT = {
-    "price_over_S":    True,   # option price / S
-    "bs_correction":   True,   # (market price - Black-Scholes price with last week's IV) / S
-    "impl_volatility": True,   # today's implied vol, then priced with Black-Scholes
+    "price_over_S":    True,   # future option price / future S
+    "bs_correction":   True,   # future price correction to Black-Scholes using the latest available IV
+    "impl_volatility": True,   # future implied vol, then priced with Black-Scholes
 }
 
 
@@ -83,90 +83,105 @@ print(f"Number of call options: {len(df)}")
 
 
 # =============================================================================
-# 3. Features (X) and target (y)
+# 3. Features (X) and future target (y)
 # =============================================================================
-# Trick: instead of predicting the price in dollars, predict price / S.
-# A call with strike 4000 when S = 4100 behaves just like a call with
-# strike 3900 when S = 4000. Dividing by S makes those two look the same to
-# the model, so it learns one pattern instead of one per index level.
-df["moneyness"] = df["strike"] / df["S"]     # K / S
-df["price_over_S"] = df["mid"] / df["S"]     # C / S
+# Each row is a future quote, with the previous observed weekly chain as the
+# prediction date. Future S is an input, as requested.
+quotes = df.copy()
+dates = np.sort(quotes["date"].unique())
+previous_date = dict(zip(dates[1:], dates[:-1]))
+df = quotes[quotes["date"].isin(dates[1:])].copy()
+df["origin_date"] = df["date"].map(previous_date)
+df["S_future"] = df["S"]
+df["price_over_S"] = df["mid"] / df["S_future"]
 
-# Moneyness against the forward price F = S e^((r-q)T): 0 = at the money
-F = df["S"] * np.exp((df["r"] - df["q"]) * df["T"])
-df["log_mF"] = np.log(df["strike"] / F)
-
-# Lagged features: only information from the previous pricing date (a week earlier).
-# Today's implied vol and delta are calculated from today's price, so using them
-# would give the model the answer.
-dates = np.sort(df["date"].unique())
-prev = dict(zip(dates[1:], dates[:-1]))
-df["prev_date"] = df["date"].map(prev)
-
-# iv_lag: each option's implied vol last week. Options that did not exist last week
-# (new strikes and expiries) get the IV of last week's closest option.
+df["S_today"] = np.nan
+df["r_today"] = np.nan
+df["q_today"] = np.nan
 df["iv_lag"] = np.nan
+df["iv_age_days"] = np.nan
 df["is_new"] = 0
-for date, today in df.groupby("date"):
-    if date not in prev:
-        continue
-    last = df[df["date"] == prev[date]]
-    same = today["optionid"].map(last.set_index("optionid")["impl_volatility"])
-    tree = cKDTree(np.c_[last["log_mF"], np.sqrt(last["T"])])
-    _, nearest = tree.query(np.c_[today["log_mF"], np.sqrt(today["T"])])
-    df.loc[today.index, "iv_lag"] = same.fillna(pd.Series(last["impl_volatility"].to_numpy()[nearest], index=today.index))
-    df.loc[today.index, "is_new"] = same.isna().astype(int)
+df["atm_iv_lag"] = np.nan
 
-# delta_lag: Black-Scholes delta using today's S, K, T, r, q and last week's IV
+latest_iv = {}
+latest_iv_date = {}
+for origin_date, future in df.groupby("origin_date"):
+    today = quotes[quotes["date"] == origin_date]
+    today_by_id = today.set_index("optionid")
+    exact_today = today_by_id.reindex(future["optionid"])
+
+    today_iv = today_by_id["impl_volatility"].to_dict()
+    today_iv_date = today_by_id["date"].to_dict()
+    latest_iv.update(today_iv)
+    latest_iv_date.update(today_iv_date)
+
+    today_spot = today["S"].iloc[0]
+    future_moneyness = future["strike"] / future["S_future"]
+    tree = cKDTree(np.c_[today["strike"] / today_spot, np.sqrt(today["T"])])
+    _, nearest = tree.query(np.c_[future_moneyness, np.sqrt(future["T"])])
+    nearest_today = today.iloc[nearest].reset_index(drop=True)
+
+    same_id_iv = future["optionid"].map(latest_iv)
+    nearest_iv = pd.Series(nearest_today["impl_volatility"].to_numpy(), index=future.index)
+    df.loc[future.index, "iv_lag"] = same_id_iv.fillna(nearest_iv)
+
+    source_date = future["optionid"].map(latest_iv_date)
+    source_date = source_date.fillna(pd.Series(origin_date, index=future.index))
+    df.loc[future.index, "iv_age_days"] = (pd.Timestamp(origin_date) - pd.to_datetime(source_date)).dt.days
+    df.loc[future.index, "is_new"] = exact_today["impl_volatility"].isna().astype(int).to_numpy()
+    df.loc[future.index, "S_today"] = today_spot
+    df.loc[future.index, "r_today"] = exact_today["r"].to_numpy()
+    df.loc[future.index, "q_today"] = exact_today["q"].to_numpy()
+
+    missing_terms = exact_today["r"].isna().to_numpy()
+    df.loc[future.index[missing_terms], "r_today"] = nearest_today.loc[missing_terms, "r"].to_numpy()
+    df.loc[future.index[missing_terms], "q_today"] = nearest_today.loc[missing_terms, "q"].to_numpy()
+
+    atm = today[(today["strike"] / today_spot).between(0.98, 1.02)
+                & today["T"].between(20 / 365, 60 / 365)]
+    df.loc[future.index, "atm_iv_lag"] = atm["impl_volatility"].median()
+
+# Future contract state, using today's rates and dividend yield.
+df["moneyness"] = df["strike"] / df["S_future"]
+forward = df["S_future"] * np.exp((df["r_today"] - df["q_today"]) * df["T"])
+df["log_mF"] = np.log(df["strike"] / forward)
+df["spot_ret"] = np.log(df["S_future"] / df["S_today"])
+
 d1 = (-df["log_mF"] + df["iv_lag"] ** 2 / 2 * df["T"]) / (df["iv_lag"] * np.sqrt(df["T"]))
-df["delta_lag"] = np.exp(-df["q"] * df["T"]) * norm.cdf(d1)
+df["delta_lag"] = np.exp(-df["q_today"] * df["T"]) * norm.cdf(d1)
 
-# atm_iv_lag: last week's median IV of ~1-month at-the-money options (overall market fear)
-atm = df[(df["log_mF"].abs() < 0.02) & df["T"].between(20 / 365, 60 / 365)]
-df["atm_iv_lag"] = df["prev_date"].map(atm.groupby("date")["impl_volatility"].median())
+FEATURES = [
+    "S_today", "S_future", "moneyness", "T", "r_today", "q_today", "log_mF",
+    "iv_lag", "iv_age_days", "delta_lag", "atm_iv_lag", "spot_ret", "is_new",
+]
 
-# spot_ret: how much the index moved since last week
-spot = df.groupby("date")["S"].first()
-df["spot_ret"] = np.log(df["S"] / df["prev_date"].map(spot))
-
-FEATURES = ["moneyness", 
-            "T", 
-            "r", 
-            "q",
-            "log_mF", 
-            "iv_lag", 
-            "delta_lag", 
-            "atm_iv_lag", 
-            "spot_ret", 
-            "is_new"
-            ]
-
-# The first date has no previous week, so no lagged features
 df = df.dropna(subset=FEATURES)
 
-# Black-Scholes price with last week's implied vol, which bs_correction corrects
-df["bs_price"] = black_scholes_call(df["S"], df["strike"], df["iv_lag"], df["r"], df["T"], df["q"])
-df["bs_correction"] = (df["mid"] - df["bs_price"]) / df["S"]
+# Black-Scholes benchmark for the future date, based only on IV known by today.
+df["bs_price"] = black_scholes_call(
+    df["S_future"], df["strike"], df["iv_lag"], df["r_today"], df["T"], df["q_today"]
+)
+df["bs_correction"] = (df["mid"] - df["bs_price"]) / df["S_future"]
 
 targets = [t for t, on in PREDICT.items() if on]
 
 
 def to_price(test, prediction, target):
-    """Turn the forest's prediction into a call price."""
+    """Turn the forest's prediction into a future call price."""
     if target == "bs_correction":
-        return test["bs_price"] + prediction * test["S"]
+        return test["bs_price"] + prediction * test["S_future"]
     if target == "impl_volatility":
-        return black_scholes_call(test["S"], test["strike"], prediction, test["r"], test["T"], test["q"])
-    return prediction * test["S"]
+        return black_scholes_call(
+            test["S_future"], test["strike"], prediction, test["r_today"], test["T"], test["q_today"]
+        )
+    return prediction * test["S_future"]
 
 
 # =============================================================================
 # 4. Walk-forward test (once for each target switched on)
 # =============================================================================
-# For each month from March, train on ALL earlier months, then predict that month.
-# This mimics real life (train on the past, predict the future) and gives one
-# test per month instead of one single test. A random split would put options
-# from the same day in both sets, which makes the model look better than it is.
+# For each target month, train on earlier future-price examples, then predict it.
+# date is the future quote date; origin_date is the information date for its features.
 df["month"] = df["date"].dt.to_period("M")
 months = sorted(df["month"].unique())[2:]        # first two months are only used for training
 
