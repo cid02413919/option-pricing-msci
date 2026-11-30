@@ -181,7 +181,7 @@ def train_model(training_data):
     model = RandomForestRegressor(
         n_estimators=200,
         min_samples_leaf=10,
-        n_jobs=4,
+        n_jobs=-1,
         random_state=0,
     )
     model.fit(training_data[FEATURES], training_data["price_over_strike"])

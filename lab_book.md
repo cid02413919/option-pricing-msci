@@ -645,3 +645,35 @@ Sampled options after filtering: 39,582
 RMSE: $4.2145
 
 
+---
+
+## 30/11/2026 – Neural network for individual stocks
+
+**Aims:**
+- Implement a neural network for individual stocks, trained on the same sampled data as the random forest so the two can be compared.
+
+**Work:**
+
+Created file `neural_net_indv_stocks.py`.
+
+Neural Network Training Process:
+
+1. Sample the training data in exactly the same way as the random forest, using `load_quotes` and `make_training_data` imported from `random_forest_indv_stocks.py`.
+2. Use the same inputs as the random forest: today's spot-to-strike ratio, the future spot-to-strike ratio, days remaining to expiry on the future date, and today's implied volatility. The target is the future mid-price divided by strike.
+3. Standardise every input and the target to mean 0 and standard deviation 1. Unlike trees, neural networks are sensitive to the scale of their inputs: days to expiry (in the hundreds) would otherwise swamp the ratios (around 1). The means and standard deviations are saved so predictions can be converted back to prices.
+4. Build a small fully connected network: 4 inputs → 64 neurons → 64 neurons → 1 output, with ReLU activations between layers (ReLU is a choice of an activation function, which is what allows neural networks to predict non-linear relationships).
+5. Train for 50 epochs (50 full runs through the data) with the Adam optimiser (this is a method of gradient descent, which keeps track of mean gradient, and mean square gradient, which updates the weights instead of the individual gradients, which gives the updates "momentum". learning rate 0.001), minimising mean squared error. In each epoch the rows are shuffled and the weights are updated after each batch of 256 examples. The average loss is printed after every epoch.
+6. Save the network weights and the scaling constants to `source/ML_models/saved/neural_net_indv_stocks.pt` for loading in other scripts. To predict a price, scale the features, run them through the network, undo the target scaling, and multiply by strike.
+
+**Results:**
+
+<img src="figures/random_forest_neural_network_indv_stocks_rmse_by_feature.png" width="1000">
+
+Test dates: 2023-11-01 to 2023-12-31
+
+Sampled options with a future quote: 39,616
+
+Random forest RMSE: $3.6890
+
+Neural network RMSE: $4.5307
+
