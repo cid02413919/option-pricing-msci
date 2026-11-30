@@ -1,2 +1,4 @@
 source/data/spx_panel_*
 source/data/cache_*
+
+source/ML_models/saved/random_forest_indv_stocks.joblib
