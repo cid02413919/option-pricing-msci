@@ -1,11 +1,14 @@
 """Train a random forest on sampled S&P 500 constituent-stock options.
 
-Run from the repository root with:
-    python source/ML_models/random_forest_2022.py
+The forest predicts the future option price / strike directly.
 
-After training, load the fitted estimator in another script with:
-    from source.ML_models.random_forest_2022 import load_model
+Run from the repository root with:
+    python source/ML_models/random_forests/random_forest_indv_stocks.py
+
+After training, load the fitted model in another script with:
+    from source.ML_models.random_forests.random_forest_indv_stocks import load_model, predict_price
     model = load_model()
+    prices = predict_price(model, features, strike)
 """
 
 import sys
@@ -17,9 +20,14 @@ import pandas as pd
 import wrds
 from sklearn.ensemble import RandomForestRegressor
 
+SOURCE_DIR = Path(__file__).resolve().parents[2]
+if str(SOURCE_DIR) not in sys.path:
+    sys.path.insert(0, str(SOURCE_DIR))
 
-SOURCE_DIR = Path(__file__).resolve().parents[1]
-MODEL_PATH = Path(__file__).resolve().parent / "saved" / "random_forest_indv_stocks.joblib"
+from data_importing.data_import import return_multi_day
+
+
+MODEL_PATH = Path(__file__).resolve().parents[1] / "saved" / "random_forest_indv_stocks.joblib"
 USERNAME = "kairogers"
 SPX_SECID = 108105
 START, END = "2023-01-01", "2023-10-31"
@@ -34,12 +42,12 @@ FEATURES = [
 ]
 
 
+# =============================================================================
+# Data: sample options from WRDS and pair each with a later quote
+# =============================================================================
+
 def load_quotes(sample_per_date=SAMPLE_PER_DATE):
     """Randomly sample dividend-free stock options on every trading day."""
-    if str(SOURCE_DIR) not in sys.path:
-        sys.path.insert(0, str(SOURCE_DIR))
-    from data_importing.data_import import return_multi_day
-
     trading_days = return_multi_day(USERNAME, START, END, lookback=0,
                                     secid=SPX_SECID, save=False).index
     quote_dates = trading_days[
@@ -49,9 +57,8 @@ def load_quotes(sample_per_date=SAMPLE_PER_DATE):
     db = wrds.Connection(wrds_username=USERNAME)
     try:
         constituents = db.raw_sql(f"""
-                 SELECT DISTINCT ON (o.secid, p.start, p.ending)
-                     o.secid,
-                   p.start AS member_start, p.ending AS member_end
+            SELECT DISTINCT ON (o.secid, p.start, p.ending)
+                   o.secid, p.start AS member_start, p.ending AS member_end
             FROM optionm.secnmd AS o
             JOIN crsp.stocknames AS n ON o.cusip = n.ncusip
             JOIN crsp.dsp500list AS p ON p.permno = n.permno
@@ -73,7 +80,7 @@ def load_quotes(sample_per_date=SAMPLE_PER_DATE):
 
             year = date.year
             rows = db.raw_sql(f"""
-                  SELECT p.date, p.secid, p.optionid, p.exdate,
+                SELECT p.date, p.secid, p.optionid, p.exdate,
                        p.strike_price, p.best_bid, p.best_offer,
                        p.impl_volatility, sp.close AS spot
                 FROM optionm.opprcd{year} AS p
@@ -101,6 +108,7 @@ def load_quotes(sample_per_date=SAMPLE_PER_DATE):
         if not sampled:
             raise ValueError("No eligible S&P 500 constituent options were sampled")
         origins = pd.concat(sampled, ignore_index=True)
+
         future_parts = []
         dates_by_year = {}
         for date in quote_dates:
@@ -115,7 +123,7 @@ def load_quotes(sample_per_date=SAMPLE_PER_DATE):
                 future = db.raw_sql(f"""
                     SELECT p.date, p.optionid, p.exdate,
                            p.strike_price, p.best_bid, p.best_offer,
-                           sp.close AS spot
+                           p.impl_volatility, sp.close AS spot
                     FROM optionm.opprcd{year} AS p
                     JOIN optionm.secprd{year} AS sp
                       ON sp.secid = p.secid AND sp.date = p.date
@@ -125,6 +133,19 @@ def load_quotes(sample_per_date=SAMPLE_PER_DATE):
                 """, date_cols=["date", "exdate"])
                 future_parts.append(future)
         future_quotes = pd.concat(future_parts, ignore_index=True)
+
+        # Risk-free rate on each future date, interpolated to the option's remaining life.
+        zero_curve = db.raw_sql(f"""
+            SELECT date, days, rate FROM optionm.zerocd
+            WHERE date BETWEEN '{START}' AND '{END}'
+            ORDER BY date, days
+        """, date_cols=["date"])
+        future_quotes["r"] = np.nan
+        days_left = (future_quotes["exdate"] - future_quotes["date"]).dt.days
+        for date, curve in zero_curve.groupby("date"):
+            rows = future_quotes["date"] == date
+            future_quotes.loc[rows, "r"] = np.interp(
+                days_left[rows], curve["days"], curve["rate"]) / 100
         return origins, future_quotes
     finally:
         db.close()
@@ -134,6 +155,8 @@ def make_training_data(origins, future_quotes):
     """Pair each sampled option with one random later quote before expiry or END."""
     origins = origins.copy()
     future_quotes = future_quotes.copy()
+    # WRDS marks missing values as pd.NA; turn them into NaN so the column stays numeric.
+    future_quotes["impl_volatility"] = future_quotes["impl_volatility"].astype("float64")
     origins["strike"] = origins["strike_price"] / 1000
     origins["iv_today"] = origins["impl_volatility"]
 
@@ -157,24 +180,28 @@ def make_training_data(origins, future_quotes):
         if available.empty:
             continue
         future = available.iloc[rng.integers(len(available))]
-        pair = {
+        pairs.append({
             "strike": row.strike,
             "spot_to_strike_today": row.spot / row.strike,
             "spot_to_strike_future": future["spot"] / row.strike,
             "days_to_expiry_future": (row.exdate - future["date"]).days,
             "days_ahead": (future["date"] - row.date).days,
             "iv_today": row.iv_today,
+            "iv_future": future["impl_volatility"],
+            "r_future": future["r"],
             "price_over_strike": future["mid_future"] / row.strike,
-        }
-        pairs.append(pair)
+        })
 
     if not pairs:
         raise ValueError("No sampled options had a later quote before expiry or END")
     training = pd.DataFrame(pairs)
-    training["strike"] = training["strike"].astype("float32")
-    training["days_ahead"] = training["days_ahead"].astype("float32")
-    return training[FEATURES + ["strike", "days_ahead", "price_over_strike"]].astype("float32")
+    extra_columns = ["strike", "days_ahead", "iv_future", "r_future", "price_over_strike"]
+    return training[FEATURES + extra_columns].astype("float32")
 
+
+# =============================================================================
+# Model: random forest predicting price / strike
+# =============================================================================
 
 def train_model(training_data):
     """Fit the random forest to all supplied training rows; no test split is used."""
@@ -189,14 +216,14 @@ def train_model(training_data):
 
 
 def load_model(path=MODEL_PATH):
-    """Load the trained random forest estimator."""
-    bundle = joblib.load(path)
-    return bundle["model"]
+    """Load the trained random forest."""
+    return joblib.load(path)["model"]
 
 
 def predict_price(model, features, strike):
     """Predict option prices from rows containing FEATURES and matching strikes."""
-    return model.predict(features[FEATURES]) * np.asarray(strike)
+    price_over_strike = model.predict(features[FEATURES])
+    return price_over_strike * np.asarray(strike)
 
 
 def main():

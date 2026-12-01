@@ -677,3 +677,41 @@ Random forest RMSE: $3.6890
 
 Neural network RMSE: $4.5307
 
+
+---
+
+## 01/12/2026 – Comparing ML models to lagged IV Black-Scholes
+
+**Aims:**
+- Compare the random forest, neural network, their lagged IV BS correction versions, and the plain lagged IV BS model on the same test data.
+
+**Results:**
+
+<img src="figures/random_forest_neural_network_rf_bs_correction_nn_bs_correction_lagged_iv_bs_indv_stocks_rmse_by_feature.png" width="1000">
+
+Test dates: 2023-11-01 to 2023-12-31
+
+The plain lagged IV BS model has the lowest RMSE in almost every bucket. The BS correction models (RF and NN) are close to it but slightly worse, so the ML correction is not improving on lagged IV BS. The random forest and neural network that predict the price directly are clearly worse, especially for expensive, long-dated, and deep in-the-money options.
+
+Sampled options with a future quote: 39,586
+
+Random forest RMSE: $3.7241
+
+Neural network RMSE: $4.5183
+
+RF BS correction RMSE: $1.9342
+
+NN BS correction RMSE: $1.8041
+
+Lagged IV BS RMSE: $1.6734
+
+Random forest feature importance:
+
+spot_to_strike_future        0.9793
+
+spot_to_strike_today         0.0198
+
+days_to_expiry_future        0.0008
+
+iv_today                     0.0001
+

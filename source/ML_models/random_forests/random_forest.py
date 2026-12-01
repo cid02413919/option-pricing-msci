@@ -14,7 +14,7 @@ Steps in this script:
   5. Measure how good the predictions are
   6. Plot predicted vs actual prices
 
-Run from the repo root:  python source/ML_models/random_forest.py
+Run from the repo root:  python source/ML_models/random_forests/random_forest.py
 """
 
 import os
@@ -49,7 +49,7 @@ USERNAME = "kairogers"     # WRDS username (only needed if the data isn't saved 
 SECID = 108105
 START, END = "2023-01-01", "2023-12-31"
 
-DATA_FILE = os.path.join(os.path.dirname(__file__), "..", "data",
+DATA_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "data",
                          f"cache_weekly_chains_{SECID}_{START}_{END}.pkl")
 
 if os.path.exists(DATA_FILE):
@@ -57,7 +57,7 @@ if os.path.exists(DATA_FILE):
     df = pd.read_pickle(DATA_FILE)
 else:
     print("No saved option data found, downloading from WRDS...")
-    sys.path.append(os.path.join(os.path.dirname(__file__), ".."))  # so python can find data_importing
+    sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))  # so python can find data_importing
     from data_importing.data_import import multi_option_multi_day, return_multi_day, wednesdays
 
     trading_days = return_multi_day(USERNAME, START, END, lookback=0, secid=SECID, save=False).index
