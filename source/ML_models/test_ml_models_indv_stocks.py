@@ -1,8 +1,9 @@
 """Evaluate the saved stock-option models on randomly sampled later dates:
 random forest, neural network, the random forest and neural network that
 correct the lagged-IV Black-Scholes model, the random forest and neural network
-that predict the future implied volatility, and plain lagged-IV Black-Scholes
-(no correction) for comparison.
+that predict the future implied volatility, the random forest and neural network
+that predict the correction to today's implied volatility, and plain lagged-IV
+Black-Scholes (no correction) for comparison.
 
 All models are tested on the same sampled test data, so their errors can be
 compared directly. Choose which models to test with the booleans below.
@@ -26,13 +27,19 @@ if str(ROOT_DIR) not in sys.path:
 from source.ML_models.random_forests import random_forest_indv_stocks as pipeline
 
 
-TEST_RANDOM_FOREST = True
-TEST_NEURAL_NET = True
-TEST_RF_BS_CORRECTION = True
+TEST_RANDOM_FOREST = False
+TEST_NEURAL_NET = False
+TEST_RF_BS_CORRECTION = False
 TEST_NN_BS_CORRECTION = True
 TEST_RF_IV = False
-TEST_NN_IV = False
+TEST_NN_IV = True
+TEST_RF_IV_CORRECTION = False
+TEST_NN_IV_CORRECTION = False
 TEST_LAGGED_IV_BS = True          # plain lagged-IV Black-Scholes, no correction
+
+# Choose which error plots to draw (each is a 2x2 grid against the option characteristics).
+PLOT_RMSE = True
+PLOT_MEAN_ERROR = False           # signed: predicted − market, so over/underpricing shows
 
 TEST_START = "2023-11-01"
 TEST_END = "2023-12-31"
@@ -71,6 +78,12 @@ def load_models():
     if TEST_NN_IV:
         from source.ML_models.neural_networks import neural_net_iv_indv_stocks as nn_iv
         models["NN IV"] = (nn_iv.load_model(), nn_iv.predict_price, "purple")
+    if TEST_RF_IV_CORRECTION:
+        from source.ML_models.random_forests import random_forest_iv_correction_indv_stocks as rf_ivc
+        models["RF IV correction"] = (rf_ivc.load_model(), rf_ivc.predict_price, "olive")
+    if TEST_NN_IV_CORRECTION:
+        from source.ML_models.neural_networks import neural_net_iv_correction_indv_stocks as nn_ivc
+        models["NN IV correction"] = (nn_ivc.load_model(), nn_ivc.predict_price, "deeppink")
     if TEST_LAGGED_IV_BS:
         # Not a trained model: Black-Scholes using today's IV, with nothing learned on top.
         models["Lagged IV BS"] = (None, lagged_iv_bs_price, "grey")
@@ -132,6 +145,37 @@ def plot_by_feature(models, test_data, bucket_function, column_prefix, ylabel, t
     print(f"Saved {title} plots to {figure_path}")
 
 
+def random_forest_features(models):
+    """Return {name: (forest, feature names)} for the random forests being tested."""
+    from source.ML_models.random_forests import random_forest_bs_correction_indv_stocks as rf_bs
+    from source.ML_models.random_forests import random_forest_iv_indv_stocks as rf_iv
+    from source.ML_models.random_forests import random_forest_iv_correction_indv_stocks as rf_ivc
+
+    feature_lists = {
+        "Random forest": pipeline.FEATURES,
+        "RF BS correction": rf_bs.FEATURES,
+        "RF IV": rf_iv.FEATURES,
+        "RF IV correction": rf_ivc.FEATURES,
+    }
+    return {
+        name: (models[name][0], features)
+        for name, features in feature_lists.items()
+        if name in models
+    }
+
+
+def print_feature_importance(forests):
+    """Print each random forest's feature importance, most important first."""
+    for name, (forest, features) in forests.items():
+        print(f"\n{name} feature importance:")
+        for feature, importance in sorted(
+            zip(features, forest.feature_importances_),
+            key=lambda item: item[1],
+            reverse=True,
+        ):
+            print(f"{feature:28s} {importance:.4f}")
+
+
 def main():
     models = load_models()
 
@@ -161,30 +205,25 @@ def main():
         test_data[f"error_{name}"] = error
         print(f"{name} RMSE: ${rmse:.4f}   mean error: ${np.mean(error):+.4f}")
 
-    plot_by_feature(
-        models, test_data, rmse_by_bucket, "squared_error_",
-        ylabel="RMSE ($)",
-        title="RMSE by option characteristics",
-        file_suffix="rmse_by_feature",
-    )
-    plot_by_feature(
-        models, test_data, mean_by_bucket, "error_",
-        ylabel="Mean error, predicted − market ($)",
-        title="mean error by option characteristics",
-        file_suffix="mean_error_by_feature",
-        zero_line=True,
-    )
-    plt.show()
+    if PLOT_RMSE:
+        plot_by_feature(
+            models, test_data, rmse_by_bucket, "squared_error_",
+            ylabel="RMSE ($)",
+            title="RMSE by option characteristics",
+            file_suffix="rmse_by_feature",
+        )
+    if PLOT_MEAN_ERROR:
+        plot_by_feature(
+            models, test_data, mean_by_bucket, "error_",
+            ylabel="Mean error, predicted − market ($)",
+            title="mean error by option characteristics",
+            file_suffix="mean_error_by_feature",
+            zero_line=True,
+        )
+    if PLOT_RMSE or PLOT_MEAN_ERROR:
+        plt.show()
 
-    if TEST_RANDOM_FOREST:
-        forest = models["Random forest"][0]
-        print("\nRandom forest feature importance:")
-        for name, importance in sorted(
-            zip(pipeline.FEATURES, forest.feature_importances_),
-            key=lambda item: item[1],
-            reverse=True,
-        ):
-            print(f"{name:28s} {importance:.4f}")
+    print_feature_importance(random_forest_features(models))
 
 
 if __name__ == "__main__":

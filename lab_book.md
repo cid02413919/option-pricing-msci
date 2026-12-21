@@ -715,3 +715,54 @@ days_to_expiry_future        0.0008
 
 iv_today                     0.0001
 
+---
+
+## 07/12/2026 – Comparing ML models to sticky strike
+
+Sampled options with a future quote: 39,602
+
+Random forest RMSE: $3.7142
+
+Neural network RMSE: $4.4326
+
+RF BS correction RMSE: $1.9636
+
+NN BS correction RMSE: $1.8511
+
+RF IV RMSE: $2.0226
+
+NN IV RMSE: $1.8337
+
+Lagged IV BS RMSE: $1.7434
+
+<img src="figures/random_forest_neural_network_rf_bs_correction_nn_bs_correction_rf_iv_nn_iv_lagged_iv_bs_indv_stocks_rmse_by_feature.png" width="1000">
+
+Random forest feature importance:
+
+spot_to_strike_future        0.9793
+
+spot_to_strike_today         0.0198
+
+days_to_expiry_future        0.0008
+
+iv_today                     0.0001
+
+RF BS correction feature importance:
+
+spot_to_strike_future        0.4542
+
+spot_to_strike_today         0.2486
+
+iv_today                     0.1745
+
+days_to_expiry_future        0.1227
+
+RF IV feature importance:
+
+iv_today                     0.6392
+
+spot_to_strike_future        0.1929
+
+days_to_expiry_future        0.1592
+
+spot_to_strike_today         0.0088

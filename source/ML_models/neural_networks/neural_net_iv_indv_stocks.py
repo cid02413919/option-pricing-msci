@@ -38,12 +38,15 @@ SPX_SECID = 108105
 START, END = "2023-01-01", "2023-10-31"
 SAMPLE_PER_DATE = 1000
 RANDOM_SEED = 42
+PRINT_TRAINING_RMSE = True   # predicts on every training row after fitting, so adds some time
 
 FEATURES = [
     "spot_to_strike_today",
     "spot_to_strike_future",
     "days_to_expiry_future",
     "iv_today",
+    "vix_today",
+    "log_return",
 ]
 
 
@@ -113,6 +116,13 @@ def load_quotes(sample_per_date=SAMPLE_PER_DATE):
         if not sampled:
             raise ValueError("No eligible S&P 500 constituent options were sampled")
         origins = pd.concat(sampled, ignore_index=True)
+
+        # VIX close on each day we price from (in vol points, e.g. 20 = 20%).
+        vix = db.raw_sql(f"""
+            SELECT date, vix FROM cboe.cboe
+            WHERE date BETWEEN '{START}' AND '{END}'
+        """, date_cols=["date"])
+        origins = origins.merge(vix, on="date", how="left")
 
         future_parts = []
         dates_by_year = {}
@@ -192,6 +202,8 @@ def make_training_data(origins, future_quotes):
             "days_to_expiry_future": (row.exdate - future["date"]).days,
             "days_ahead": (future["date"] - row.date).days,
             "iv_today": row.iv_today,
+            "vix_today": row.vix / 100,
+            "log_return": np.log(future["spot"] / row.spot),
             "iv_future": future["impl_volatility"],
             "r_future": future["r"],
             "price_over_strike": future["mid_future"] / row.strike,
@@ -199,7 +211,7 @@ def make_training_data(origins, future_quotes):
 
     if not pairs:
         raise ValueError("No sampled options had a later quote before expiry or END")
-    training = pd.DataFrame(pairs)
+    training = pd.DataFrame(pairs).dropna(subset=FEATURES)
     extra_columns = ["strike", "days_ahead", "iv_future", "r_future", "price_over_strike"]
     return training[FEATURES + extra_columns].astype("float32")
 
@@ -310,6 +322,12 @@ def main():
     origins, future_quotes = load_quotes()
     training_data = make_training_data(origins, future_quotes)
     model = train_model(training_data)
+
+    if PRINT_TRAINING_RMSE:
+        fitted = training_data.dropna(subset=["iv_future"])
+        predicted = predict_price(model, fitted, fitted["strike"])
+        actual = fitted["price_over_strike"] * fitted["strike"]
+        print(f"Training RMSE: ${np.sqrt(np.mean((predicted - actual) ** 2)):.4f}")
 
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     torch.save({

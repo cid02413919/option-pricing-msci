@@ -1,6 +1,5 @@
 source/data/spx_panel_*
 source/data/cache_*
 
-source/ML_models/saved/random_forest_indv_stocks.joblib
-source/ML_models/saved/random_forest_bs_correction_indv_stocks.joblib
-source/ML_models/saved/random_forest_iv_indv_stocks.joblib
+# Trained ML models
+source/ML_models/saved/
