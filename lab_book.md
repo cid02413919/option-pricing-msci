@@ -766,3 +766,48 @@ spot_to_strike_future        0.1929
 days_to_expiry_future        0.1592
 
 spot_to_strike_today         0.0088
+
+---
+
+## 21/12/2026 – New neural network architecture
+
+**Aims:**
+- Change all four individual-stock neural networks (price, BS correction, IV, IV correction) to a larger network.
+
+**Work:**
+
+Changed in every neural network file:
+
+| | Before | Now |
+|---|---|---|
+| Hidden layers | 2 × 64 neurons | 3 × 80 neurons (fully connected, feedforward) |
+| Hidden activation | ReLU | Sigmoid |
+| Output layer | Linear | Linear |
+| Weight initialisation | PyTorch default | Glorot uniform (biases start at 0) |
+| Batch size | 256 | 512 |
+| Epochs | 50 | 4000 |
+
+The optimiser (Adam, learning rate 0.001), loss (mean squared error) and input/target scaling are unchanged. The loss is now printed every 100 epochs instead of every epoch.
+
+### S&P 500 index neural network
+
+Created `neural_net_iv_correction_spx.py`: the IV-correction neural network, but trained and used only on S&P 500 index (SPX) call options.
+
+- Same network as above (3 × 80 sigmoid layers, Glorot uniform, batch size 512) and the same features.
+- 2000 epochs instead of 4000.
+- Training data: 1000 randomly sampled SPX calls per trading day, from 01/01/2022 to 31/10/2023 (about 8,200 usable SPX calls per day, so this is about 12% of them).
+- The index pays dividends, so Black-Scholes uses the S&P 500 dividend yield from OptionMetrics (`optionm.idxdvd`, about 1.2%) instead of removing options over ex-dividend dates.
+- The script prints the total run time at the end.
+
+**Results:**
+
+Compared the S&P 500 network with sticky strike (Black-Scholes using today's IV, with the dividend yield) using `test_ml_models_spx.py`. Test dates: 01/11/2023 to 31/12/2023, 39,813 sampled SPX options with a future quote.
+
+| Model | RMSE | Mean error (predicted − market) |
+|---|---|---|
+| NN IV correction | $5.26 | −$0.05 |
+| Sticky strike | $6.35 | −$3.08 |
+
+<img src="figures/nn_iv_correction_sticky_strike_spx_rmse_by_feature.png" width="1000">
+
+The neural network beats sticky strike overall, and has almost no bias, while sticky strike underprices by about $3 on average. The network is better for near-the-money options and for longer gaps between the pricing days, but sticky strike is better for deep out-of-the-money options (moneyness below about 0.95), options very close to expiry, and when pricing only 1–5 days ahead.

@@ -235,23 +235,30 @@ def lagged_iv_bs_over_strike(data):
     ))
 
 
-EPOCHS = 50
-BATCH_SIZE = 256
+EPOCHS = 4000
+BATCH_SIZE = 512
 LEARNING_RATE = 1e-3
 
 
 class OptionNet(nn.Module):
-    """A small fully connected network: 4 features -> 64 -> 64 -> 1 output."""
+    """Fully connected feedforward network: 3 hidden layers of 80 sigmoid neurons, linear output."""
 
     def __init__(self, n_features):
         super().__init__()
         self.layers = nn.Sequential(
-            nn.Linear(n_features, 64),
-            nn.ReLU(),
-            nn.Linear(64, 64),
-            nn.ReLU(),
-            nn.Linear(64, 1),
+            nn.Linear(n_features, 80),
+            nn.Sigmoid(),
+            nn.Linear(80, 80),
+            nn.Sigmoid(),
+            nn.Linear(80, 80),
+            nn.Sigmoid(),
+            nn.Linear(80, 1),
         )
+        # Glorot (Xavier) uniform initial weights, zero initial biases.
+        for layer in self.layers:
+            if isinstance(layer, nn.Linear):
+                nn.init.xavier_uniform_(layer.weight)
+                nn.init.zeros_(layer.bias)
 
     def forward(self, x):
         return self.layers(x).squeeze(-1)
@@ -289,7 +296,8 @@ def train_model(training_data):
             loss.backward()
             optimiser.step()
             total_loss += loss.item() * len(batch)
-        print(f"Epoch {epoch + 1}/{EPOCHS}: mean squared error {total_loss / len(X):.4f}")
+        if (epoch + 1) % 100 == 0:
+            print(f"Epoch {epoch + 1}/{EPOCHS}: mean squared error {total_loss / len(X):.4f}")
 
     net.eval()
     return {
