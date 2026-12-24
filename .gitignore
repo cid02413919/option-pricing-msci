@@ -1,2 +1,5 @@
 source/data/spx_panel_*
 source/data/cache_*
+
+# Trained ML models
+source/ML_models/saved/

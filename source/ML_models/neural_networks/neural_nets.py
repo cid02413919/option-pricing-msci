@@ -14,7 +14,7 @@ Target modes (`target_method`, matching gbm.py / random_forest.py):
   - "price_over_S" : learns normalized option price mid / S directly.
 
 Run from the repo root:
-    python source/ML_models/neural_nets.py
+    python source/ML_models/neural_networks/neural_nets.py
 """
 import os
 import sys
@@ -284,7 +284,7 @@ if __name__ == "__main__":
     CP_FILTER = "both"     # "both", "C", or "P"
     EPOCHS = 12
 
-    DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data",
+    DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "data",
                              "cache_weekly_chains_108105_2023-01-01_2023-12-31.pkl")
     if not os.path.exists(DATA_PATH):
         print(f"Cache file not found: {DATA_PATH}\nRun: python source/download_spx_cache.py")
@@ -333,7 +333,7 @@ if __name__ == "__main__":
     }
     print("\nOverall summary:\n", pd.DataFrame(summary).T.round(4).to_string())
 
-    save_dir = os.path.join(os.path.dirname(__file__), "saved")
+    save_dir = os.path.join(os.path.dirname(__file__), "..", "saved")
     os.makedirs(save_dir, exist_ok=True)
     for kind, bundle in last_bundles.items():
         bundle["model"] = bundle["model"].cpu()

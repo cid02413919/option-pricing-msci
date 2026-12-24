@@ -28,7 +28,7 @@ from data_importing.data_import import (
     multi_option_single_day, multi_option_multi_day, single_option_multi_day,
     return_multi_day, get_vix, wednesdays)
 from ML_models.gbm import FEATURES, build_gbm_model, engineer_features
-from ML_models.neural_nets import (
+from ML_models.neural_networks.neural_nets import (
     ML_LABELS, ML_COLOURS, decode_predictions, predict_nn_model, target_values, train_nn_model)
 
 # ---- Settings ----

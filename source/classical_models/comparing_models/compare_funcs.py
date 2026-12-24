@@ -125,7 +125,7 @@ def cached(cache_file, download):
 #   Heston          : calibrated to the previous trading day's whole option chain
 #   implied         : the same day's implied vol (so it is not a forecast; it sits on the market price)
 
-def load_weekly_prices(username, secid, start, end, methods, exercise="european", daily=False):
+def load_weekly_prices(username, secid, start, end, methods, exercise="european", daily=False, lag_days=1):
     """Option chains on every Wednesday (Tuesday if Wednesday is a holiday) from start to end,
     or on every trading day if daily=True, with a model price column 'price_{method}' for each method in `methods`.
 
@@ -151,7 +151,7 @@ def load_weekly_prices(username, secid, start, end, methods, exercise="european"
         df = drop_options_over_dividends(df, ex_dates)
 
     # Step 3: each Black–Scholes method's vol, then its price
-    df = _add_black_scholes_vols(df, rtn, username, secid, start, end, methods, tag)
+    df = _add_black_scholes_vols(df, rtn, username, secid, start, end, methods, tag, lag_days)
     df = _add_black_scholes_prices(df, methods)
 
     # Step 4: Heston, calibrated to the previous trading day
@@ -216,7 +216,7 @@ def drop_options_over_dividends(df, ex_dates):
     return df[keep].copy()
 
 
-def _add_black_scholes_vols(df, rtn, username, secid, start, end, methods, tag=""):
+def _add_black_scholes_vols(df, rtn, username, secid, start, end, methods, tag="", lag_days=1):
     """A volatility column for every Black–Scholes method in `methods`."""
     if "implied" in methods:
         df["implied"] = df["impl_volatility"]
@@ -228,7 +228,7 @@ def _add_black_scholes_vols(df, rtn, username, secid, start, end, methods, tag="
     if "garch_vol" in methods:
         df["garch_vol"] = garch_vol_series(df["date"], df["days"], rtn["log_return"])
     if "lagged_iv" in methods:
-        df["lagged_iv"] = _previous_day_implied_vols(df, rtn, username, secid, start, end, tag)
+        df["lagged_iv"] = _lagged_implied_vols(df, rtn, username, secid, start, end, tag, lag_days)
     return df
 
 
@@ -251,6 +251,35 @@ def _previous_day_implied_vols(df, rtn, username, secid, start, end, tag=""):
     prev_vol = prev.set_index(["date", "optionid"])["impl_volatility"]
     prev_day = _previous_trading_day(rtn)
     wanted = pd.MultiIndex.from_arrays([df["date"].map(prev_day), df["optionid"]])
+    return prev_vol.reindex(wanted).to_numpy()
+
+
+def _lagged_trading_days(pricing_dates, trading_days, lag_days):
+    """Map each pricing date to the latest trading day on or before its calendar-day lag."""
+    if not isinstance(lag_days, (int, np.integer)) or lag_days < 1:
+        raise ValueError("lag_days must be a positive integer")
+    pricing_dates = pd.DatetimeIndex(pricing_dates)
+    trading_days = pd.DatetimeIndex(trading_days)
+    target_dates = pricing_dates - pd.Timedelta(days=lag_days)
+    positions = trading_days.searchsorted(target_dates, side="right") - 1
+    if (positions < 0).any():
+        raise ValueError("No trading-day data is available for the requested lag")
+    return dict(zip(pricing_dates, trading_days[positions]))
+
+
+def _lagged_implied_vols(df, rtn, username, secid, start, end, tag, lag_days):
+    """Each option's implied vol from the requested number of calendar days earlier."""
+    if lag_days == 1:
+        return _previous_day_implied_vols(df, rtn, username, secid, start, end, tag)
+
+    lagged_day = _lagged_trading_days(df["date"].unique(), rtn.index, lag_days)
+    lagged_dates = sorted(set(lagged_day.values()))
+    prev = cached(
+        f"source/data/cache_lagged_chains_{secid}_{start}_{end}_{lag_days}{tag}.pkl",
+        lambda: multi_option_multi_day(username, lagged_dates, secid=secid, save=False, calc_q=True),
+    )
+    prev_vol = prev.set_index(["date", "optionid"])["impl_volatility"]
+    wanted = pd.MultiIndex.from_arrays([df["date"].map(lagged_day), df["optionid"]])
     return prev_vol.reindex(wanted).to_numpy()
 
 

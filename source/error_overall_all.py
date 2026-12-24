@@ -20,7 +20,7 @@ sys.path.append("source")  # run from the repo root
 from classical_models.comparing_models.compare_funcs import (
     LABELS, SPX, chosen, ask_secid, exercise_style, ticker, load_weekly_prices, overall_errors)
 from ML_models.gbm import FEATURES, build_gbm_model, engineer_features
-from ML_models.neural_nets import (
+from ML_models.neural_networks.neural_nets import (
     ML_LABELS, decode_predictions, predict_nn_model, target_values, train_nn_model)
 
 # ---- Settings ----
@@ -34,17 +34,17 @@ NN_EPOCHS = 12            # epochs per walk-forward month for NN / LSTM / GAN
 # ---- Switch any model on (True) or off (False) ----
 METHODS = {
     "implied":     False,   # Black-Scholes, same-day implied vol (not a forecast)
-    "hist_vol_zm": True,    # Black-Scholes, zero-mean 60-day historical vol
+    "hist_vol_zm": False,    # Black-Scholes, zero-mean 60-day historical vol
     "hist_vol_dm": False,   # Black-Scholes, demeaned 60-day historical vol
     "garch_vol":   False,   # Black-Scholes, GJR-GARCH vol forecast
-    "vix_dec":     True,    # Black-Scholes, lagged VIX
+    "vix_dec":     False,    # Black-Scholes, lagged VIX
     "lagged_iv":   True,    # Black-Scholes, previous trading day's implied vol
-    "heston":      True,    # Heston, calibrated on previous trading day
-    "rf":          True,    # Random Forest (walk-forward)
-    "gbm":         True,    # Gradient Boosted Trees (walk-forward)
-    "nn":          True,    # Standard MLP Neural Network (walk-forward)
-    "lstm":        True,    # LSTM Neural Network (walk-forward)
-    "gan":         True,    # GAN Generator-Assessor NN (walk-forward)
+    "heston":      False,    # Heston, calibrated on previous trading day
+    "rf":          False,    # Random Forest (walk-forward)
+    "gbm":         False,    # Gradient Boosted Trees (walk-forward)
+    "nn":          False,    # Standard MLP Neural Network (walk-forward)
+    "lstm":        False,    # LSTM Neural Network (walk-forward)
+    "gan":         False,    # GAN Generator-Assessor NN (walk-forward)
 }
 methods = chosen(METHODS)
 classical = [m for m in methods if m in LABELS]
