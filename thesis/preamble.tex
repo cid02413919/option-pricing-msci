@@ -1,0 +1,58 @@
+% =============================================================================
+% thesis/preamble.tex — Packages, styling, and notation macros
+% =============================================================================
+
+% Page layout & spacing (clean A4 Imperial MSci style)
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+\usepackage{microtype}
+
+% Maths
+\usepackage{amsmath, amssymb, amsthm, mathtools}
+\numberwithin{equation}{chapter}
+
+% Figures & tables
+\usepackage{graphicx}
+\graphicspath{{../figures/}}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage[font=small, labelfont=bf]{caption}
+
+% Code listings (optional, for short snippets)
+\usepackage{xcolor}
+\usepackage{listings}
+\lstset{
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{blue!70!black},
+    commentstyle=\color{green!45!black},
+    stringstyle=\color{red!60!black},
+    frame=single,
+    breaklines=true,
+    showstringspaces=false,
+}
+
+% Headers & footers
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\nouppercase{\leftmark}}
+\fancyhead[R]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Citations & hyperlinks (load hyperref last, cleveref after hyperref)
+\usepackage[round, authoryear]{natbib}
+\usepackage[colorlinks=true, linkcolor=blue!60!black, citecolor=blue!60!black, urlcolor=blue!60!black]{hyperref}
+\usepackage[nameinlink, noabbrev]{cleveref}
+
+% Notation macros (avoid clashing with built-in LaTeX commands)
+\newcommand{\EE}{\mathbb{E}}
+\newcommand{\QQ}{\mathbb{Q}}
+\newcommand{\PP}{\mathbb{P}}
+\newcommand{\RR}{\mathbb{R}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\verify}[1]{\textcolor{red}{\textbf{[VERIFY: #1]}}}
+\newcommand{\todo}[1]{\textcolor{orange!85!black}{\textbf{[TODO: #1]}}}
