@@ -153,13 +153,15 @@ def rough_heston_charfunc(u, S0, T, r, kappa, theta, sigma_v, rho, v0, H, q=0.0,
     fractional solve, so this is the main cost driver -- keep N as small as
     accuracy allows (N=100-200 is typically enough; see __main__ convergence
     check)."""
+    if not (0 < H < 0.5):
+        raise ValueError(f"H must satisfy 0 < H < 0.5 (got H={H}). Use heston_charfunc for H=0.5.")
     u = np.atleast_1d(u)
     out = np.empty(u.shape, dtype=complex)
     alpha = H + 0.5
     dt = T / N
     for k, uk in enumerate(u):
         h, f = _solve_fractional_riccati(uk, T, kappa, theta, sigma_v, rho, H, N)
-        C = kappa * theta * np.trapz(h, dx=dt)                       # ordinary integral (order 1)
+        C = kappa * theta * np.trapezoid(h, dx=dt)                   # ordinary integral (order 1)
         D = _fractional_integral_quadrature(h, dt, 1 - alpha, N)      # I^(1-alpha) h(T)
         x = np.log(S0) + (r - q) * T
         out[k] = np.exp(1j * uk * x + C + v0 * D)
@@ -217,6 +219,8 @@ def price_fft(rough, S0, K, T, r, kappa, theta, sigma_v, rho, v0, q=0.0, cp_flag
     pricers directly, so switching rough on/off is a single flag, not a
     code change at every call site."""
     if rough:
+        if not (0 < H < 0.5):
+            raise ValueError(f"H must satisfy 0 < H < 0.5 (got H={H}). Set rough=False for standard Heston.")
         return rough_heston_price_fft(S0, K, T, r, kappa, theta, sigma_v, rho, v0, H, q, cp_flag, **kw)
     from classical_models.Heston.heston import heston_price_fft
     return heston_price_fft(S0, K, T, r, kappa, theta, sigma_v, rho, v0, q, cp_flag, **kw)

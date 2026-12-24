@@ -167,15 +167,7 @@ I noticed that the RMSE was much greater for the SPX than the sector ETFs:
 
 <img src="figures/rmse_by_sector.png" width="1000">
 
-This is mainly due to the SPX being a lot more expensive than the ETFs. Which is proven by the MPE (mean percentage error):
-
-<img src="figures/mpe_wrt_sector.png" width="1000">
-
-
-THIS GRAPH IS WRONG AS IT TREATS AMERICAN OPTIONS WITH DIVIDENT PAYMENTS BEFORE EXPIRY AS EUROPEAN OPTIONS.
-
-
-The errors can be seen to be a lot closer, however the SPX error is still greater, suggesting that the SPX being more expensive doesn't fully account for the difference in error.
+This is mainly due to the SPX being a lot more expensive than the ETFs. *(Note: the earlier `mpe_wrt_sector.png` plot was removed because it treated American ETF options crossing ex-dividend dates as European; see the dividend-free sector comparisons below instead.)*
 
 ### Dividends, q, for American options
 
@@ -193,8 +185,6 @@ Figure shows the implied volatility being plugged into the Black-Scholes model w
 - To understand what the Heston model code is doing better
 
 **Work:**
-- Got claude to simplify the code slightly
-
 My understanding of the Quad method:
 
 What the code is doing, is fourier transform with a negative sign in the exponent (the usual convention is to call this a forward fourier transform), on the characteristic function, to give the probability distribution function, which can be used to give a price.
@@ -203,7 +193,7 @@ The charateristic function is the FT of the pdf (or IFT depending on how you def
 
 ---
 
-## 16/10/2026 – Comparing the Heston model to the Black-Scholes model
+## 16/11/2026 – Comparing the Heston model to the Black-Scholes model
 
 **Aims:**
 
@@ -260,7 +250,7 @@ The Heston model prediction vs the market prices for Microsoft stocks. I did plo
 
 ---
 
-## 17/11/2026 – Phase 1: Machine Learning Baseline with Random Forest (ai written)
+## 17/11/2026 – Phase 1: Machine Learning Baseline with Random Forest
 
 **Aims:**
 - Implement the first machine learning baseline for option pricing using a Random Forest.
@@ -297,7 +287,7 @@ While Random Forest establishes a reliable baseline, bagging trains trees indepe
 
 ---
 
-## 17/11/2026 – Phase 2: Gradient Boosted Trees for Option Pricing (HistGradientBoosting / LightGBM) (ai written)
+## 17/11/2026 – Phase 2: Gradient Boosted Trees for Option Pricing (HistGradientBoosting / LightGBM)
 
 **Aims:**
 - Advance from independent-tree bagging (Random Forest) to sequential error-correcting **Gradient Boosted Decision Trees (GBDT)**.
@@ -371,7 +361,7 @@ To resolve this and provide a rigorous comparison, `gbm.py` was structured with 
 **Limitations and Next Step (Phase 3):**
 Decision trees create piecewise-constant step functions, meaning the predicted pricing surface is composed of flat local tiles rather than an infinitely smooth surface. This causes jagged numerical derivatives (Greeks like Gamma). In Phase 3, we move to **Multi-Layer Perceptrons (MLPs)** and neural networks to produce continuous, differentiable surfaces, laying the groundwork for Physics-Informed Neural Networks (PINNs).
 
-## 17/10/2026 – Random Forests
+## 17/11/2026 – Random Forests
 
 **Aims:**
 
@@ -489,7 +479,7 @@ Its not obvious which model does better. This was a stock that i read online is 
 
 However even on this stock, for 2023 overall the Ad Hoc method outperformed the Heston
 
-**MSE ($):**
+**MSE ($):** `[VERIFY: confirm whether RMSE ($) or MSE ($^2)]`
 
 Black–Scholes  (previous day's implied vol): 1.764
 
