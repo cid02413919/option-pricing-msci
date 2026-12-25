@@ -801,3 +801,136 @@ Compared the S&P 500 network with sticky strike (Black-Scholes using today's IV,
 <img src="figures/nn_iv_correction_sticky_strike_spx_rmse_by_feature.png" width="1000">
 
 The neural network beats sticky strike overall, and has almost no bias, while sticky strike underprices by about $3 on average. The network is better for near-the-money options and for longer gaps between the pricing days, but sticky strike is better for deep out-of-the-money options (moneyness below about 0.95), options very close to expiry, and when pricing only 1–5 days ahead.
+
+---
+
+## 25/12/2026 – Full SPX 2023 accuracy & speed benchmark (with yesterday's IV vs. quote-free ML)
+
+**Aims:**
+- Put every classical and machine learning (ML) model on the exact same scoreboard for S&P 500 (SPX) 2023 weekly options (every Wednesday, calls and puts combined), tracking both **accuracy** and **how fast they run** (`Train s` = time to fit/train, `Pred s` = time to price options).
+- Test two real-world situations side by side:
+  - **With yesterday's IV (`iv_lag`):** the option traded before, so the ML model is allowed to look at that exact contract's previous implied volatility as a starting clue and just predict how much it changes.
+  - **Quote-free ML:** we hide every option-specific clue from yesterday (`iv_lag`, `delta_lag`, and `is_new`). The model only sees basic contract details (strike, time to expiry, interest rate, dividend yield, call/put) plus the market's overall mood from yesterday (1-month ATM implied vol and the 1-day index return). This simulates pricing a **brand-new or rarely traded option** that has no yesterday quote to copy.
+
+**Plain-English guide to the error metrics:**
+- **RMSE ($):** average dollar pricing miss, squaring errors first so big blow-ups get punished heavily.
+- **MdAE ($):** the *typical* (median) dollar miss — half of all options are closer than this, half are further.
+- **MAPE (%):** average *percentage* miss relative to the option's price (cheap $0.50 options can blow this up if you miss by even $0.50).
+
+**Work (Round 1):**
+- Updated `source/error_overall_all.py` (and added direct-IV + configurable-feature support to `source/ML_models/neural_networks/neural_nets.py` so `iv_lag` is completely stripped out in quote-free mode).
+- Enabled all 9 models: three Black–Scholes baselines (`hist_vol_zm`, `vix_dec`, `lagged_iv`), Heston, Random Forest, Gradient Boosted Trees (GBM), MLP neural network, LSTM neural network, and GAN (generator–assessor neural network).
+- Tested both modes on the exact same **702,009 SPX option quotes across 44 Wednesdays (2023-03-01 to 2023-12-27)**. Jan–Feb 2023 was used as the starting training set, and each month the ML models retrained on all earlier months ("expanding walk-forward" — never peeking into the future). Timings exclude downloading data from WRDS or reading disk caches. [VERIFY: record exact CPU/RAM/GPU hardware specs.]
+- Saved exact outputs to `source/data/benchmark_spx_2023_with_iv_lag.{csv,tex}` and `source/data/benchmark_spx_2023_quote_free.{csv,tex}`.
+
+**Results (Round 1 — initial run before fixing three fairness gaps below):**
+
+*Important notes:* (1) Do **not** mix Kai's calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35 sticky-strike from `test_ml_models_spx.py`) into this weekly Wednesday calls+puts table — they are different tests. (2) In this Round 1 run only, classical `lagged_iv` and `heston` peeked at **yesterday's** data (Tuesday → Wednesday, 1-trading-day lag), while ML only saw **last week's** data (previous Wednesday → Wednesday, 1-week lag).
+
+| Model | With `iv_lag` RMSE ($) | With `iv_lag` MdAE ($) | With `iv_lag` MAPE (%) | Quote-free RMSE ($) | Quote-free MdAE ($) | Quote-free MAPE (%) | Train s (lag / q-free) | Pred s (lag / q-free) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| BS zero-mean hist vol | 35.778 | 8.767 | 40.48 | 35.778 | 8.767 | 40.48 | 0.02 / 0.01 | 0.232 / 0.235 |
+| BS VIX | 27.614 | 9.173 | 56.96 | 27.614 | 9.173 | 56.96 | 0.00 / 0.00 | 0.212 / 0.210 |
+| BS lagged IV (1-day lag) | 3.188 | 1.216 | 6.90 | 3.188 | 1.216 | 6.90 | 0.00 / 0.00 | 0.222 / 0.203 |
+| Heston (1-day calib) | 16.171 | 2.732 | 18.11 | 16.171 | 2.732 | 18.11 | 191.25 / 191.25 | 3.944 / 4.664 |
+| Random Forest | 7.141 | 2.438 | 13.31 | 12.471 | 3.077 | 21.87 | 668.48 / 277.25 | 1.472 / 1.648 |
+| GBM | 7.931 | 2.387 | 14.47 | 11.853 | 2.768 | 19.55 | 45.91 / 46.36 | 3.723 / 3.928 |
+| Neural Network (MLP) | 23.097 | 4.090 | 162.38 | 24.555 | 4.188 | 172.91 | 73.75 / 73.29 | 0.449 / 0.451 |
+| LSTM Neural Network | 21.089 | 6.338 | 60.64 | 31.245 | 6.797 | 128.86 | 214.72 / 214.54 | 2.496 / 2.481 |
+| GAN (Gen–Assessor NN) | 17.745 | 4.209 | 37.40 | 18.022 | 4.983 | 58.76 | 166.67 / 178.91 | 0.492 / 0.432 |
+
+**What Round 1 told us (and why we upgraded it):**
+- **Even blindfolded, tree models beat Heston:** With zero yesterday-quote info for individual contracts, GBM ($11.85) and Random Forest ($12.47) already beat daily-calibrated Heston ($16.17) — showing the trees genuinely learn the shape of the market's volatility surface rather than just copying old quotes.
+- **GBM had the best speed-to-accuracy balance:** It trained in ~46 s (4× faster than Heston, 6–15× faster than Random Forest).
+- **We noticed the test wasn't completely fair yet** — so we immediately ran Round 2 below to fix three clear handicaps.
+
+---
+
+### Upgrade (Round 2): Making the comparison truly fair + regime heatmaps
+
+**Why Round 1 wasn't a fair fight — and the 3 plain-English fixes we made:**
+1. **Same clock for everyone (1-day lag):** In Round 1, Heston and `BS lagged IV` got fresh Tuesday data to predict Wednesday, while ML was handicapped with week-old data from the previous Wednesday. In Round 2, **every** model uses Tuesday's close to predict Wednesday (`cache_prev_day_chains_...pkl`).
+2. **Giving the neural networks time to actually learn:** In Round 1, the three neural nets (MLP, LSTM, GAN) were different sizes and only got 12 short passes over the data — cutting them off before they finished learning. Now all three share the same `128–128–64` SiLU backbone (`batch_size=1024`, `lr=3e-3`, gentle learning-rate decay) and train up to 45 passes, stopping automatically as soon as their score on the most recent 15% of training dates stops improving (patience 7). GBM also gets 15% validation early stopping, and Random Forest gets clean regularization (`n_estimators=150, max_depth=20, min_samples_leaf=10, max_features=0.7`) so it doesn't memorize noise.
+3. **Training for dollars instead of treating every option equally (`vega²` weighting):** A 1% mistake in implied volatility barely changes the price of a cheap $0.50 far-out-of-the-money option, but it changes the price of a $100 at-the-money option by tens of dollars. Standard unweighted IV training wastes effort on tiny options. Following Christoffersen & Jacobs, we weighted each training option by `vega²` (how sensitive its dollar price is to a vol tweak, clipped to `[0.05, 20.0]` so no single option takes over), aligning IV training directly with dollar RMSE for all 5 ML models.
+
+**Work:**
+- Applied all three fixes in `source/error_overall_all.py` and `source/ML_models/neural_networks/neural_nets.py`, and re-ran both modes on the exact same **702,009 SPX quotes across 44 Wednesdays (2023-03-01 to 2023-12-27)**.
+- Added automatic exports of moneyness × maturity error grids (using Chapter 4's exact bins) and 300-dpi "who wins where?" heatmaps to `figures/` and `source/data/benchmark_spx_2023_1day_{with_iv_lag,quote_free}.{csv,tex}` + `*_buckets.csv`. [VERIFY: record exact CPU/RAM/GPU machine specs.]
+
+**Results (Round 2 — everyone gets Tuesday's close; all 5 ML models use `vega²` weights):**
+
+| Model | With `iv_lag` RMSE ($) | With `iv_lag` MdAE ($) | With `iv_lag` MAPE (%) | Quote-free RMSE ($) | Quote-free MdAE ($) | Quote-free MAPE (%) | Train s (lag / q-free) | Pred s (lag / q-free) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| BS zero-mean hist vol | 35.778 | 8.767 | 40.48 | 35.778 | 8.767 | 40.48 | 0.00 / 0.02 | 0.232 / 0.219 |
+| BS VIX | 27.614 | 9.173 | 56.96 | 27.614 | 9.173 | 56.96 | 0.00 / 0.00 | 0.212 / 0.205 |
+| BS lagged IV (1-day) | 3.188 | 1.216 | 6.90 | 3.188 | 1.216 | 6.90 | 0.00 / 0.00 | 0.210 / 0.215 |
+| Heston (1-day calib) | 16.171 | 2.732 | 18.11 | 16.171 | 2.732 | 18.11 | 191.25 / 191.25 | 3.899 / 4.047 |
+| Random Forest | 3.504 | 1.344 | 7.89 | 9.463 | 2.448 | 24.07 | 461.15 / 248.74 | 1.392 / 1.942 |
+| GBM | 3.749 | 1.277 | 8.20 | 9.415 | 2.234 | 17.85 | 34.54 / 59.61 | 2.258 / 4.137 |
+| Neural Network (MLP) | 6.431 | 1.964 | 14.16 | 15.438 | 3.732 | 58.03 | 154.87 / 183.86 | 0.685 / 0.667 |
+| LSTM Neural Network | 5.934 | 2.031 | 15.82 | 14.899 | 3.199 | 26.94 | 401.61 / 439.13 | 2.885 / 2.952 |
+| GAN (Gen–Assessor NN) | 6.670 | 1.896 | 14.91 | 12.563 | 2.932 | 49.33 | 340.53 / 399.66 | 0.697 / 0.695 |
+
+*(Early-stopping epochs used — with `iv_lag`: MLP mean 10.5 ep [8–26], LSTM 11.4 ep [8–29], GAN 12.1 ep [8–30]; quote-free: MLP 12.1 ep [8–19], LSTM 14.4 ep [8–27], GAN 12.4 ep [8–19].)*
+
+<img src="figures/heatmap_winner_spx_2023_1day_with_iv_lag.png" width="1000">
+
+<img src="figures/heatmap_winner_spx_2023_1day_quote_free.png" width="1000">
+
+<img src="figures/heatmap_rmse_grid_spx_2023_1day_with_iv_lag.png" width="1000">
+
+<img src="figures/heatmap_rmse_grid_spx_2023_1day_quote_free.png" width="1000">
+
+**Key takeaways (in plain English):**
+- **Fixing the fairness gaps transformed every ML model:** Once everyone got Tuesday's data and `vega²` weighting, Random Forest and GBM errors were **cut in half** ($7.14 → $3.50 and $7.93 → $3.75). The neural networks improved **roughly 3×** (MLP dropped from $23.10 to $6.43, and its wild 162.4% MAPE fell to 14.2%; LSTM $21.09 → $5.93; GAN $17.75 → $6.67).
+- **Every quote-free ML model beats Heston overall:** Even with no previous quote for the individual option, all five ML models beat daily-calibrated Heston ($16.17). GBM is the standout all-rounder: **$9.42 RMSE**, **$2.23 typical miss**, and **17.85% MAPE** — beating Heston on every single metric while training in **59.6 s vs. 191.3 s** (>3× faster). Meanwhile, MLP and GAN are the fastest at *pricing* once trained (~0.68 s for 702k quotes, ~6× faster than Heston's FFT).
+- **No single model wins everywhere — strong proof for an adaptive model selector:**
+  - In the **quote-free** heatmaps (when there is no yesterday quote to lean on), **Heston actually wins the calm middle** (near-the-money strikes `K/S` between `0.90` and `1.20`, maturities 7–365 days — the exact core it fits every evening). Meanwhile, **GBM wins the extreme corners** (deep downside puts `K/S < 0.90`, ultra-short 0–7 day options, and far-upside/long-dated wings), where Heston's rigid 5-parameter curve struggles to bend far enough ($18–25 errors vs. $5–14 for GBM).
+  - When **yesterday's IV is available**, simple sticky-strike `BS-Lag` ($3.19) is still king overall and across most of the grid — though RF, GBM, and Heston still beat it in 12 of the 64 cells (mostly short-dated and far-upside corners).
+- *Guardrail:* Still do **not** mix Kai's calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35 sticky-strike) into this weekly Wednesday calls+puts table.
+
+---
+
+### Rough Heston vs. Standard Heston on short-dated SPX options
+
+**Aims:**
+- Standard Heston assumes volatility wanders smoothly like an ordinary random walk (Hurst exponent `H = 0.5`). In reality, equity-index volatility looks much more jagged (`H ≈ 0.1`, Gatheral, Jaisson & Rosenbaum 2018). Because of that smoothness, standard Heston's implied-volatility "smile" is famously **too flat** for options expiring in under 30 days.
+- Test directly on real SPX 2023 data whether **Rough Heston** (`H < 0.5`) beats Standard Heston on short-dated options (7–30 days), using medium-dated options (60–90 days) as a control check — and measure how much slower Rough Heston is to run.
+
+**What we changed in the code (and why, in plain English):**
+- **Fixed two bottlenecks in `source/classical_models/Heston/rough_heston.py`:**
+  1. *Speed (vectorisation):* Previously, the code looped through all 4,096 Fourier frequencies one by one in pure Python — far too slow to calibrate on real SPX chains. We batched all frequencies together into NumPy matrix operations and cached the fractional weights (`_adams_weights`), turning hours of waiting into seconds.
+  2. *Stability (implicit solver):* The old explicit "guess-and-nudge" time-stepper blew up to `NaN` at high frequencies with realistic SPX parameters. We replaced it with an **implicit quadratic step** (the exact algebraic Citardauq root formula), which stays completely stable at any frequency, simplified the `D` integral using the semigroup identity (`I^(1-α) h(T) = ∫ f(s) ds`), and added an optional high-frequency cutoff (`v_max = 400`, where the integrand is effectively zero).
+- **Created `source/classical_models/Heston/compare_rough_vs_heston.py`** (100% offline using existing SPX 2023 caches):
+  - **Step 1 — Estimate `H` with zero peeking at 2023:** Using only **2022** daily SPX returns (`2021-12-31` to `2022-12-30`, 252 trading days), the GJR estimator on 5-day rolling log realised volatility (lags `5..30`, `q = 1`) gave **`H = 0.1197`** (right in line with Gatheral et al. 2018's `~0.10`, typically `0.07–0.14` on equity indices). A `q = 2` scaling check gave **`0.0818`** (confirming the rough scaling), while smooth Markovian GJR-GARCH(1,1) conditional vol gave **`0.4929`** (nearly ordinary Brownian motion `0.5`, exactly as expected because GARCH smooths shocks exponentially).
+  - **Step 2 — Fair head-to-head test (1-day lag):** Across 6 evenly spaced 2023 Wednesdays (`2023-01-18`, `2023-03-22`, `2023-05-24`, `2023-08-02`, `2023-10-04`, `2023-12-13`; **30,647** quotes total, moneyness `0.85–1.15`), **both** Standard Heston and Rough Heston (`H = 0.1197` fixed) calibrated to the **exact same 5 Tuesday expiries** (spanning roughly 8–80 days) and were scored out-of-sample on Wednesday's options.
+
+**Results (6 Wednesdays, 1-day lag, `H = 0.1197`):**
+
+| Maturity bucket | Quotes (`N`) | Std Heston RMSE ($) | Rough Heston RMSE ($) | Dollar RMSE change | Std OTM IV RMSE (vol pts) | Rough OTM IV RMSE (vol pts) | Std MdAE ($) | Rough MdAE ($) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **7–15d (short)** | 9,108 | $3.77 | $4.97 | +31.7% | 3.75 | **2.53** | $1.53 | $1.99 |
+| **15–30d (short)** | 15,108 | $5.04 | $7.25 | +43.8% | 2.40 | **2.33** | $3.32 | $4.06 |
+| **Short (7–30d)** | 24,216 | $4.60 | $6.48 | +40.9% | 2.99 | **2.41** | $2.55 | $3.13 |
+| **Control (60–90d)** | 6,431 | $8.11 | $11.18 | +37.8% | **1.15** | 1.71 | $5.48 | $6.61 |
+| **All evaluated** | 30,647 | $5.53 | $7.71 | +39.5% | 2.71 | **2.28** | $2.97 | $3.85 |
+
+**Runtime (total across all 6 dates):**
+- Standard Heston: **4.90 s** (`0.77 s/day` calibrating, `2.19 ms/expiry` pricing).
+- Rough Heston: **39.11 s** (`6.01 s/day` calibrating, `25.94 ms/expiry` pricing).
+- **Speed ratio:** Rough Heston is **8.0× slower overall** (`7.8×` slower to calibrate, `11.8×` slower to price).
+
+<img src="figures/rough_vs_heston_spx_2023.png" width="1000">
+
+**What the graphs show — and why Rough Heston won on *smile shape* yet lost on *dollars*:**
+1. **Panel (a) — Short-dated smile (`2023-08-02`, 14 days):** Visually, Rough Heston (solid red) bends much more steeply on the left downside put wing and lifts better on the right upside call wing than Standard Heston (dashed blue), which is noticeably too flat. That matches the theory: across all 6 dates, **Rough Heston beat Standard Heston on short-dated (7–30d) OTM IV RMSE on 5 of 6 days**, slashing the **7–15d IV error by 32.5%** (`3.75 → 2.53` vol pts)!
+2. **Wait — then why did Rough Heston have *higher* dollar RMSE ($4.97 vs. $3.77)?** Look right in the middle of Panel (a) around `K/S = 1.00–1.02` (at-the-money): the red Rough Heston curve **sags too low** (~8% vol vs. the market's ~12%). At-the-money options are the most expensive and have the highest `vega` (dollar sensitivity to volatility). So being off by 3–4 vol points right at the centre costs *more dollars* than fixing the smile by 4–5 vol points out on the cheaper wings saves!
+3. **Why did it sag in the middle? (Two simple reasons):**
+   - Our simplified 5-parameter Rough Heston uses **one flat starting variance (`v0`)** instead of a full curve of future expected variances (`xi_0(t)`). When the market is in normal "contango" (longer-dated vol higher than short-dated vol, as on Aug 2 and Dec 13), the rough model's fast power-law pull toward `theta` forces the optimizer to crush `v0` down artificially low (`0.0052` on Aug 2, `0.0029` on Dec 13) just to keep the 7–80 day curve balanced.
+   - Both Heston calibrations weight residuals by `1 / mid`, which treats percentage errors on cheap wing options as far more important than dollar errors on expensive at-the-money options.
+4. **The smoking-gun proof (`2023-10-04`):** On October 4, 2023 — the **only** date where short-term and long-term variance were roughly equal (`v0 = 0.0357 ≈ theta = 0.0316`, no contango squeeze on `v0`) — Rough Heston beat Standard Heston on **every single metric**:
+   - Short (7–30d) dollar RMSE: **$3.22 vs. $4.21 (−23.5%)**.
+   - Control (60–90d) dollar RMSE: **$4.44 vs. $6.04 (−26.5%)**.
+   - Control OTM IV RMSE: **0.46 vs. 0.80 vol pts**.
+5. **Bottom line for our project:** The empirical test confirms Gatheral et al.'s theory on short-dated wing shape (`−32.5%` lower 7–15d OTM IV RMSE using zero look-ahead `H = 0.1197`), while showing that this basic constant-`v0` version is **8× slower** and loses on dollar RMSE whenever the term structure slopes upward. For Rough Heston to win on dollar prices in an adaptive model selector, the next step would be adding a **forward-variance curve `xi_0(t)`** (and dollar/vega-aligned calibration weights).
+
