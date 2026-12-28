@@ -1,0 +1,9 @@
+Model,N quotes,RMSE ($),MdAE ($),MAPE (%)
+Heston FFT (1-day calib),30895,4.171812,1.679244,9.431982
+GBM (quote-free + Tue slope/skew),30895,4.807017,1.385838,16.671853
+Random Forest (matched info: +5 Heston knobs),30895,5.546072,1.358736,54.181305
+GBM (matched info: +5 Heston knobs),30895,4.518768,1.326677,14.153617
+MLP (matched info: +5 Heston knobs),30895,9.996557,1.812834,30.965007
+LSTM (matched info: +5 Heston knobs),30895,5.405464,1.714870,15.349132
+GAN (matched info: +5 Heston knobs),30895,12.865191,1.830293,55.609501
+"Heston PINN hybrid (matched info: +atm_iv, ret)",30895,5.698539,2.164732,82.696343

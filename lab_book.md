@@ -807,25 +807,24 @@ The neural network beats sticky strike overall, and has almost no bias, while st
 ## 25/12/2026 – Full SPX 2023 accuracy & speed benchmark (with yesterday's IV vs. quote-free ML)
 
 **Aims:**
-- Put every classical and machine learning (ML) model on the exact same scoreboard for S&P 500 (SPX) 2023 weekly options (every Wednesday, calls and puts combined), tracking both **accuracy** and **how fast they run** (`Train s` = time to fit/train, `Pred s` = time to price options).
-- Test two real-world situations side by side:
-  - **With yesterday's IV (`iv_lag`):** the option traded before, so the ML model is allowed to look at that exact contract's previous implied volatility as a starting clue and just predict how much it changes.
-  - **Quote-free ML:** we hide every option-specific clue from yesterday (`iv_lag`, `delta_lag`, and `is_new`). The model only sees basic contract details (strike, time to expiry, interest rate, dividend yield, call/put) plus the market's overall mood from yesterday (1-month ATM implied vol and the 1-day index return). This simulates pricing a **brand-new or rarely traded option** that has no yesterday quote to copy.
+- Compare all 9 classical and ML models on the same 2023 weekly Wednesday SPX options (calls + puts), tracking accuracy and runtime (`Train s` = fitting time, `Pred s` = pricing time).
+- Test two regimes side by side:
+  - **With yesterday's IV (`iv_lag`):** models see that contract's previous IV and predict how much it changes.
+  - **Quote-free ML:** hides `iv_lag`, `delta_lag`, and `is_new`. Models only see contract terms plus yesterday's 1-month ATM IV and 1-day spot return — mimicking a **brand-new or illiquid option** with no old quote to copy.
 
-**Plain-English guide to the error metrics:**
-- **RMSE ($):** average dollar pricing miss, squaring errors first so big blow-ups get punished heavily.
-- **MdAE ($):** the *typical* (median) dollar miss — half of all options are closer than this, half are further.
-- **MAPE (%):** average *percentage* miss relative to the option's price (cheap $0.50 options can blow this up if you miss by even $0.50).
+**Metrics:**
+- **RMSE ($):** root mean squared dollar error (heavily punishes big misses).
+- **MdAE ($):** median dollar miss (typical error).
+- **MAPE (%):** average percentage miss (cheap $0.50 options can blow this up).
 
 **Work (Round 1):**
-- Updated `source/error_overall_all.py` (and added direct-IV + configurable-feature support to `source/ML_models/neural_networks/neural_nets.py` so `iv_lag` is completely stripped out in quote-free mode).
-- Enabled all 9 models: three Black–Scholes baselines (`hist_vol_zm`, `vix_dec`, `lagged_iv`), Heston, Random Forest, Gradient Boosted Trees (GBM), MLP neural network, LSTM neural network, and GAN (generator–assessor neural network).
-- Tested both modes on the exact same **702,009 SPX option quotes across 44 Wednesdays (2023-03-01 to 2023-12-27)**. Jan–Feb 2023 was used as the starting training set, and each month the ML models retrained on all earlier months ("expanding walk-forward" — never peeking into the future). Timings exclude downloading data from WRDS or reading disk caches. [VERIFY: record exact CPU/RAM/GPU hardware specs.]
-- Saved exact outputs to `source/data/benchmark_spx_2023_with_iv_lag.{csv,tex}` and `source/data/benchmark_spx_2023_quote_free.{csv,tex}`.
+- Enabled 3 Black–Scholes baselines (`hist_vol_zm`, `vix_dec`, `lagged_iv`), Heston, RF, GBM, MLP, LSTM, and GAN in `source/error_overall_all.py` (with direct-IV support added in `source/ML_models/neural_networks/neural_nets.py`).
+- Evaluated **702,009 SPX quotes across 44 Wednesdays (2023-03-01 to 2023-12-27)** using an expanding monthly walk-forward (Jan–Feb warm-up; retrained each month on earlier months only). Timings exclude downloads and cache reads. [VERIFY: record exact CPU/RAM/GPU hardware specs.]
+- Saved to `source/data/benchmark_spx_2023_with_iv_lag.{csv,tex}` and `source/data/benchmark_spx_2023_quote_free.{csv,tex}`.
 
-**Results (Round 1 — initial run before fixing three fairness gaps below):**
+**Results (Round 1 — before the fairness fixes below):**
 
-*Important notes:* (1) Do **not** mix Kai's calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35 sticky-strike from `test_ml_models_spx.py`) into this weekly Wednesday calls+puts table — they are different tests. (2) In this Round 1 run only, classical `lagged_iv` and `heston` peeked at **yesterday's** data (Tuesday → Wednesday, 1-trading-day lag), while ML only saw **last week's** data (previous Wednesday → Wednesday, 1-week lag).
+*Notes:* (1) Do **not** mix Kai's calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35 sticky-strike from `test_ml_models_spx.py`) into this weekly Wednesday calls+puts table. (2) In Round 1 only, `lagged_iv` and `heston` used **Tuesday → Wednesday** (1-day lag), while ML used **previous Wednesday → Wednesday** (1-week lag).
 
 | Model | With `iv_lag` RMSE ($) | With `iv_lag` MdAE ($) | With `iv_lag` MAPE (%) | Quote-free RMSE ($) | Quote-free MdAE ($) | Quote-free MAPE (%) | Train s (lag / q-free) | Pred s (lag / q-free) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -839,25 +838,20 @@ The neural network beats sticky strike overall, and has almost no bias, while st
 | LSTM Neural Network | 21.089 | 6.338 | 60.64 | 31.245 | 6.797 | 128.86 | 214.72 / 214.54 | 2.496 / 2.481 |
 | GAN (Gen–Assessor NN) | 17.745 | 4.209 | 37.40 | 18.022 | 4.983 | 58.76 | 166.67 / 178.91 | 0.492 / 0.432 |
 
-**What Round 1 told us (and why we upgraded it):**
-- **Even blindfolded, tree models beat Heston:** With zero yesterday-quote info for individual contracts, GBM ($11.85) and Random Forest ($12.47) already beat daily-calibrated Heston ($16.17) — showing the trees genuinely learn the shape of the market's volatility surface rather than just copying old quotes.
-- **GBM had the best speed-to-accuracy balance:** It trained in ~46 s (4× faster than Heston, 6–15× faster than Random Forest).
-- **We noticed the test wasn't completely fair yet** — so we immediately ran Round 2 below to fix three clear handicaps.
+- **Takeaway:** Even quote-free, GBM ($11.85) and RF ($12.47) beat Heston ($16.17) and GBM trained in ~46 s (4× faster than Heston). Round 2 below fixes three fairness gaps.
 
 ---
 
-### Upgrade (Round 2): Making the comparison truly fair + regime heatmaps
+### Upgrade (Round 2): Fair comparison + regime heatmaps
 
-**Why Round 1 wasn't a fair fight — and the 3 plain-English fixes we made:**
-1. **Same clock for everyone (1-day lag):** In Round 1, Heston and `BS lagged IV` got fresh Tuesday data to predict Wednesday, while ML was handicapped with week-old data from the previous Wednesday. In Round 2, **every** model uses Tuesday's close to predict Wednesday (`cache_prev_day_chains_...pkl`).
-2. **Giving the neural networks time to actually learn:** In Round 1, the three neural nets (MLP, LSTM, GAN) were different sizes and only got 12 short passes over the data — cutting them off before they finished learning. Now all three share the same `128–128–64` SiLU backbone (`batch_size=1024`, `lr=3e-3`, gentle learning-rate decay) and train up to 45 passes, stopping automatically as soon as their score on the most recent 15% of training dates stops improving (patience 7). GBM also gets 15% validation early stopping, and Random Forest gets clean regularization (`n_estimators=150, max_depth=20, min_samples_leaf=10, max_features=0.7`) so it doesn't memorize noise.
-3. **Training for dollars instead of treating every option equally (`vega²` weighting):** A 1% mistake in implied volatility barely changes the price of a cheap $0.50 far-out-of-the-money option, but it changes the price of a $100 at-the-money option by tens of dollars. Standard unweighted IV training wastes effort on tiny options. Following Christoffersen & Jacobs, we weighted each training option by `vega²` (how sensitive its dollar price is to a vol tweak, clipped to `[0.05, 20.0]` so no single option takes over), aligning IV training directly with dollar RMSE for all 5 ML models.
+**3 fairness fixes:**
+1. **Same 1-day lag:** Every model now uses **Tuesday close → Wednesday** (`cache_prev_day_chains_...pkl`).
+2. **Fair NN training:** MLP, LSTM, and GAN all share a `128–128–64` SiLU backbone (`batch_size=1024`, `lr=3e-3`, up to 45 epochs) and stop early on the latest 15% of training dates (patience 7). GBM also uses 15% early stopping; RF uses `n_estimators=150, max_depth=20, min_samples_leaf=10, max_features=0.7`.
+3. **Dollar-aligned (`vega²`) loss:** A 1% IV miss hurts an expensive ATM option far more than a $0.50 OTM option. Following Christoffersen & Jacobs, all 5 ML models weight training rows by clipped `vega²` (`[0.05, 20.0]`) to line up IV training with dollar RMSE.
 
-**Work:**
-- Applied all three fixes in `source/error_overall_all.py` and `source/ML_models/neural_networks/neural_nets.py`, and re-ran both modes on the exact same **702,009 SPX quotes across 44 Wednesdays (2023-03-01 to 2023-12-27)**.
-- Added automatic exports of moneyness × maturity error grids (using Chapter 4's exact bins) and 300-dpi "who wins where?" heatmaps to `figures/` and `source/data/benchmark_spx_2023_1day_{with_iv_lag,quote_free}.{csv,tex}` + `*_buckets.csv`. [VERIFY: record exact CPU/RAM/GPU machine specs.]
+**Work:** Re-ran both modes on the same **702,009 SPX quotes (44 Wednesdays, 2023-03-01 to 2023-12-27)** and exported moneyness × maturity grids/heatmaps to `figures/` and `source/data/benchmark_spx_2023_1day_{with_iv_lag,quote_free}.{csv,tex}` + `*_buckets.csv`. [VERIFY: record exact CPU/RAM/GPU machine specs.]
 
-**Results (Round 2 — everyone gets Tuesday's close; all 5 ML models use `vega²` weights):**
+**Results (Round 2 — Tuesday close → Wednesday; `vega²`-weighted ML):**
 
 | Model | With `iv_lag` RMSE ($) | With `iv_lag` MdAE ($) | With `iv_lag` MAPE (%) | Quote-free RMSE ($) | Quote-free MdAE ($) | Quote-free MAPE (%) | Train s (lag / q-free) | Pred s (lag / q-free) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -871,7 +865,7 @@ The neural network beats sticky strike overall, and has almost no bias, while st
 | LSTM Neural Network | 5.934 | 2.031 | 15.82 | 14.899 | 3.199 | 26.94 | 401.61 / 439.13 | 2.885 / 2.952 |
 | GAN (Gen–Assessor NN) | 6.670 | 1.896 | 14.91 | 12.563 | 2.932 | 49.33 | 340.53 / 399.66 | 0.697 / 0.695 |
 
-*(Early-stopping epochs used — with `iv_lag`: MLP mean 10.5 ep [8–26], LSTM 11.4 ep [8–29], GAN 12.1 ep [8–30]; quote-free: MLP 12.1 ep [8–19], LSTM 14.4 ep [8–27], GAN 12.4 ep [8–19].)*
+*(Early-stopping epochs — with `iv_lag`: MLP mean 10.5 ep [8–26], LSTM 11.4 ep [8–29], GAN 12.1 ep [8–30]; quote-free: MLP 12.1 ep [8–19], LSTM 14.4 ep [8–27], GAN 12.4 ep [8–19].)*
 
 <img src="figures/heatmap_winner_spx_2023_1day_with_iv_lag.png" width="1000">
 
@@ -881,29 +875,22 @@ The neural network beats sticky strike overall, and has almost no bias, while st
 
 <img src="figures/heatmap_rmse_grid_spx_2023_1day_quote_free.png" width="1000">
 
-**Key takeaways (in plain English):**
-- **Fixing the fairness gaps transformed every ML model:** Once everyone got Tuesday's data and `vega²` weighting, Random Forest and GBM errors were **cut in half** ($7.14 → $3.50 and $7.93 → $3.75). The neural networks improved **roughly 3×** (MLP dropped from $23.10 to $6.43, and its wild 162.4% MAPE fell to 14.2%; LSTM $21.09 → $5.93; GAN $17.75 → $6.67).
-- **Every quote-free ML model beats Heston overall:** Even with no previous quote for the individual option, all five ML models beat daily-calibrated Heston ($16.17). GBM is the standout all-rounder: **$9.42 RMSE**, **$2.23 typical miss**, and **17.85% MAPE** — beating Heston on every single metric while training in **59.6 s vs. 191.3 s** (>3× faster). Meanwhile, MLP and GAN are the fastest at *pricing* once trained (~0.68 s for 702k quotes, ~6× faster than Heston's FFT).
-- **No single model wins everywhere — strong proof for an adaptive model selector:**
-  - In the **quote-free** heatmaps (when there is no yesterday quote to lean on), **Heston actually wins the calm middle** (near-the-money strikes `K/S` between `0.90` and `1.20`, maturities 7–365 days — the exact core it fits every evening). Meanwhile, **GBM wins the extreme corners** (deep downside puts `K/S < 0.90`, ultra-short 0–7 day options, and far-upside/long-dated wings), where Heston's rigid 5-parameter curve struggles to bend far enough ($18–25 errors vs. $5–14 for GBM).
-  - When **yesterday's IV is available**, simple sticky-strike `BS-Lag` ($3.19) is still king overall and across most of the grid — though RF, GBM, and Heston still beat it in 12 of the 64 cells (mostly short-dated and far-upside corners).
-- *Guardrail:* Still do **not** mix Kai's calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35 sticky-strike) into this weekly Wednesday calls+puts table.
+**Key takeaways:**
+- **Fairness fixes transformed ML:** With `iv_lag`, RF ($7.14 → $3.50) and GBM ($7.93 → $3.75) halved their error; the NNs improved ~3× (MLP $23.10 → $6.43, MAPE 162.4% → 14.2%; LSTM $21.09 → $5.93; GAN $17.75 → $6.67).
+- **Every quote-free ML model beats Heston ($16.17):** GBM is the best all-rounder (**$9.42 RMSE**, **$2.23 MdAE**, **17.85% MAPE**, **59.6 s** train vs. 191.3 s for Heston). MLP and GAN price fastest (~0.68 s for 702k quotes, ~6× faster than Heston FFT).
+- **Clear case for an adaptive selector:** Quote-free **Heston wins the calm middle** (`K/S ∈ [0.90, 1.20]`, 7–365 days), while **GBM wins the wings and short expiries** ($5–14 vs. $18–25 for Heston). With `iv_lag`, `BS-Lag` ($3.19) wins overall, though RF/GBM/Heston still beat it in 12 of 64 cells.
+- *Guardrail:* Do **not** mix Kai's calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35 sticky-strike) into this table.
 
 ---
 
 ### Rough Heston vs. Standard Heston on short-dated SPX options
 
-**Aims:**
-- Standard Heston assumes volatility wanders smoothly like an ordinary random walk (Hurst exponent `H = 0.5`). In reality, equity-index volatility looks much more jagged (`H ≈ 0.1`, Gatheral, Jaisson & Rosenbaum 2018). Because of that smoothness, standard Heston's implied-volatility "smile" is famously **too flat** for options expiring in under 30 days.
-- Test directly on real SPX 2023 data whether **Rough Heston** (`H < 0.5`) beats Standard Heston on short-dated options (7–30 days), using medium-dated options (60–90 days) as a control check — and measure how much slower Rough Heston is to run.
+**Aims:** Standard Heston assumes smooth Brownian volatility (`H = 0.5`), making short-dated (<30d) implied-vol smiles too flat. Equity vol is jagged (`H ≈ 0.1`, Gatheral et al. 2018), so we test whether **Rough Heston** (`H < 0.5`) beats Standard Heston on 7–30d SPX options (with 60–90d as a control) and measure its runtime cost.
 
-**What we changed in the code (and why, in plain English):**
-- **Fixed two bottlenecks in `source/classical_models/Heston/rough_heston.py`:**
-  1. *Speed (vectorisation):* Previously, the code looped through all 4,096 Fourier frequencies one by one in pure Python — far too slow to calibrate on real SPX chains. We batched all frequencies together into NumPy matrix operations and cached the fractional weights (`_adams_weights`), turning hours of waiting into seconds.
-  2. *Stability (implicit solver):* The old explicit "guess-and-nudge" time-stepper blew up to `NaN` at high frequencies with realistic SPX parameters. We replaced it with an **implicit quadratic step** (the exact algebraic Citardauq root formula), which stays completely stable at any frequency, simplified the `D` integral using the semigroup identity (`I^(1-α) h(T) = ∫ f(s) ds`), and added an optional high-frequency cutoff (`v_max = 400`, where the integrand is effectively zero).
-- **Created `source/classical_models/Heston/compare_rough_vs_heston.py`** (100% offline using existing SPX 2023 caches):
-  - **Step 1 — Estimate `H` with zero peeking at 2023:** Using only **2022** daily SPX returns (`2021-12-31` to `2022-12-30`, 252 trading days), the GJR estimator on 5-day rolling log realised volatility (lags `5..30`, `q = 1`) gave **`H = 0.1197`** (right in line with Gatheral et al. 2018's `~0.10`, typically `0.07–0.14` on equity indices). A `q = 2` scaling check gave **`0.0818`** (confirming the rough scaling), while smooth Markovian GJR-GARCH(1,1) conditional vol gave **`0.4929`** (nearly ordinary Brownian motion `0.5`, exactly as expected because GARCH smooths shocks exponentially).
-  - **Step 2 — Fair head-to-head test (1-day lag):** Across 6 evenly spaced 2023 Wednesdays (`2023-01-18`, `2023-03-22`, `2023-05-24`, `2023-08-02`, `2023-10-04`, `2023-12-13`; **30,647** quotes total, moneyness `0.85–1.15`), **both** Standard Heston and Rough Heston (`H = 0.1197` fixed) calibrated to the **exact same 5 Tuesday expiries** (spanning roughly 8–80 days) and were scored out-of-sample on Wednesday's options.
+**Work (`source/classical_models/Heston/rough_heston.py` & `compare_rough_vs_heston.py`):**
+- **Sped up and stabilised the solver:** Batched all 4,096 Fourier frequencies together in NumPy (minutes/hours → seconds) and switched to a stable implicit update with a high-frequency cutoff (`v_max = 400`) to prevent `NaN` blow-ups.
+- **Estimated `H` with zero 2023 look-ahead:** On **2022** SPX returns (`2021-12-31` to `2022-12-30`, 252 trading days), 5-day rolling log realised vol (lags `5..30`, `q = 1`) gave **`H = 0.1197`** (`q = 2` check: **`0.0818`**; smooth GJR-GARCH vol check: **`0.4929`**, confirming `H ≈ 0.5` for smooth models).
+- **Fair head-to-head test (1-day lag):** 6 evenly spaced 2023 Wednesdays (`2023-01-18`, `2023-03-22`, `2023-05-24`, `2023-08-02`, `2023-10-04`, `2023-12-13`; **30,647** quotes, `K/S ∈ [0.85, 1.15]`). Both models calibrated to the same 5 Tuesday expiries (~8–80 days) and were tested on Wednesday.
 
 **Results (6 Wednesdays, 1-day lag, `H = 0.1197`):**
 
@@ -915,22 +902,176 @@ The neural network beats sticky strike overall, and has almost no bias, while st
 | **Control (60–90d)** | 6,431 | $8.11 | $11.18 | +37.8% | **1.15** | 1.71 | $5.48 | $6.61 |
 | **All evaluated** | 30,647 | $5.53 | $7.71 | +39.5% | 2.71 | **2.28** | $2.97 | $3.85 |
 
-**Runtime (total across all 6 dates):**
-- Standard Heston: **4.90 s** (`0.77 s/day` calibrating, `2.19 ms/expiry` pricing).
-- Rough Heston: **39.11 s** (`6.01 s/day` calibrating, `25.94 ms/expiry` pricing).
-- **Speed ratio:** Rough Heston is **8.0× slower overall** (`7.8×` slower to calibrate, `11.8×` slower to price).
+**Runtime (6 dates total):** Standard Heston **4.90 s** (`0.77 s/day` calib, `2.19 ms/expiry` price) vs. Rough Heston **39.11 s** (`6.01 s/day` calib, `25.94 ms/expiry` price) — **8.0× slower overall** (`7.8×` calib, `11.8×` price).
 
 <img src="figures/rough_vs_heston_spx_2023.png" width="1000">
 
-**What the graphs show — and why Rough Heston won on *smile shape* yet lost on *dollars*:**
-1. **Panel (a) — Short-dated smile (`2023-08-02`, 14 days):** Visually, Rough Heston (solid red) bends much more steeply on the left downside put wing and lifts better on the right upside call wing than Standard Heston (dashed blue), which is noticeably too flat. That matches the theory: across all 6 dates, **Rough Heston beat Standard Heston on short-dated (7–30d) OTM IV RMSE on 5 of 6 days**, slashing the **7–15d IV error by 32.5%** (`3.75 → 2.53` vol pts)!
-2. **Wait — then why did Rough Heston have *higher* dollar RMSE ($4.97 vs. $3.77)?** Look right in the middle of Panel (a) around `K/S = 1.00–1.02` (at-the-money): the red Rough Heston curve **sags too low** (~8% vol vs. the market's ~12%). At-the-money options are the most expensive and have the highest `vega` (dollar sensitivity to volatility). So being off by 3–4 vol points right at the centre costs *more dollars* than fixing the smile by 4–5 vol points out on the cheaper wings saves!
-3. **Why did it sag in the middle? (Two simple reasons):**
-   - Our simplified 5-parameter Rough Heston uses **one flat starting variance (`v0`)** instead of a full curve of future expected variances (`xi_0(t)`). When the market is in normal "contango" (longer-dated vol higher than short-dated vol, as on Aug 2 and Dec 13), the rough model's fast power-law pull toward `theta` forces the optimizer to crush `v0` down artificially low (`0.0052` on Aug 2, `0.0029` on Dec 13) just to keep the 7–80 day curve balanced.
-   - Both Heston calibrations weight residuals by `1 / mid`, which treats percentage errors on cheap wing options as far more important than dollar errors on expensive at-the-money options.
-4. **The smoking-gun proof (`2023-10-04`):** On October 4, 2023 — the **only** date where short-term and long-term variance were roughly equal (`v0 = 0.0357 ≈ theta = 0.0316`, no contango squeeze on `v0`) — Rough Heston beat Standard Heston on **every single metric**:
-   - Short (7–30d) dollar RMSE: **$3.22 vs. $4.21 (−23.5%)**.
-   - Control (60–90d) dollar RMSE: **$4.44 vs. $6.04 (−26.5%)**.
-   - Control OTM IV RMSE: **0.46 vs. 0.80 vol pts**.
-5. **Bottom line for our project:** The empirical test confirms Gatheral et al.'s theory on short-dated wing shape (`−32.5%` lower 7–15d OTM IV RMSE using zero look-ahead `H = 0.1197`), while showing that this basic constant-`v0` version is **8× slower** and loses on dollar RMSE whenever the term structure slopes upward. For Rough Heston to win on dollar prices in an adaptive model selector, the next step would be adding a **forward-variance curve `xi_0(t)`** (and dollar/vega-aligned calibration weights).
+**Key takeaways:**
+1. **Won on smile shape:** In Panel (a) (`2023-08-02`, 14d), Rough Heston (red) captures the steep put wing and curved call wing much better than flat Standard Heston (blue). It beat Standard Heston on 7–30d OTM IV RMSE on **5 of 6 days**, cutting 7–15d IV error by **32.5%** (`3.75 → 2.53` vol pts). *(Tiny ripples near `K/S = 1.00–1.03` are just straight-line interpolation between discrete FFT grid points, spaced `≈ 0.006` apart.)*
+2. **Lost on dollar RMSE because of an ATM dip:** Using one flat `v0` (instead of a full curve `xi_0(t)`) forces the optimiser to crush `v0` low whenever long-dated vol sits above short-dated vol (e.g. `0.0052` on Aug 2, `0.0029` on Dec 13). Combined with `1 / mid` calibration weights, being 3–4 vol points off right at-the-money (highest `vega`) costs more dollars than fixing the wings saves.
+3. **Proof (`2023-10-04`):** On the only date with flat term structure (`v0 = 0.0357 ≈ theta = 0.0316`), Rough Heston won **every** metric: short dollar RMSE **$3.22 vs. $4.21 (−23.5%)**, control dollar RMSE **$4.44 vs. $6.04 (−26.5%)**, and control OTM IV RMSE **0.46 vs. 0.80 vol pts**.
+4. **Bottom line:** Confirms rough-volatility theory on short-dated wings, but this basic constant-`v0` version is **8× slower** and needs a **forward-variance curve `xi_0(t)`** plus dollar/`vega`-aligned weights to win reliably in dollars.
+
+---
+
+## 26/12/2026 – Physics-Informed Neural Networks (PINNs): Pure-Physics vs. Hybrid on SPX 2023
+
+**What a PINN is (plain English):**
+A normal neural network only looks at past option prices and tries to connect the dots. A **Physics-Informed Neural Network (PINN)** also enforces the rules of option-pricing maths — the **PDE** (how price must change with spot, variance, and time to stop risk-free money), the **expiry payoff** $\max(S - K, 0)$ when time left is zero, and the **far-edge values** (a call is worth $0$ when the stock is far below the strike, and worth forward spot minus strike when far above). It checks these rules at random synthetic points ("collocation points") using PyTorch `autograd` (exact automatic derivatives).
+
+**Essential setup (why each choice is needed):**
+- **Scaled coordinates (`x = ln(S/K)`, `u = V_call / K`):** SPX is around `$4,500`, so raw $S^2 \approx 2 \times 10^7$ blows up gradients. Dividing by strike $K$ shrinks inputs and outputs to calm numbers around `0–1`. Puts come automatically from **put–call parity** ($P = C - S e^{-q\tau} + K e^{-r\tau}$), so calls and puts can never contradict each other.
+- **Smooth `SiLU` layers (`128–128–64`):** Matches Round 2's MLP/LSTM/GAN size for a fair fight. We **cannot** use `ReLU` because `ReLU` is made of flat straight lines, so its second derivative (curvature) is `0` everywhere and the PDE literally disappears.
+- **No fake rule at `v = 0`:** When variance hits zero, the PDE simplifies itself naturally, so we do not invent an artificial boundary condition there.
+
+**Our 3 models & exact Tuesday → Wednesday timeline (`source/ML_models/pinn.py`, zero peeking):**
+1. **Black–Scholes PINN (sanity check):** Zero market quotes. Learns purely from the Black–Scholes PDE, expiry payoff, and far edges on random `(x, tau)` points. Checked against exact `black_scholes_call` before moving to Heston.
+2. **Heston Pure-Physics PINN (general solver):** Zero market quotes or dates. Trained **once** offline on random synthetic `(x, v, tau, r, q, kappa, theta, xi, rho)` points. At test time on all 44 Wednesdays, we just plug in **Tuesday close's** 5 cached Heston knobs + Wednesday's contract details (`0` retraining).
+3. **Heston Hybrid PINN (quote-free market data + PDE guardrail):** Same `128–128–64` `SiLU` net, trained **from scratch** (no head start from Model 2, keeping it fair vs. MLP/LSTM/GAN) using Round 2's exact expanding monthly walk-forward (Jan–Feb warm-up, retrained 10 times for Mar–Dec on earlier months only, early-stopped on the latest 15% of training dates). Loss = past real dollar error (`lambda_data = 100`, divided by `S_ref = 4000` so numbers match scale) + physics guardrail on random synthetic points (`lambda_payoff = 10`, `lambda_bc = 1`, `lambda_pde = 0.05`).
+
+**Key development step — why v1 failed and how v2 fixed it:**
+- **v1 (Naive baseline, archived in `pinn_v1_naive_*`):** Predicted the *entire raw price* `V/K` (which shoots past `5.0` deep ITM while ATM sits around `0.01–0.05`) using uniform random points. The network focused on the huge diagonal ramp and cut a straight line right across the sharp `S = K` corner (`BS: 3.90%`, `Pure-Physics: $112.57`). Also, clipping `x = ln(S/K)` at `1.8` while leaving `S` unclipped in put–call parity created phantom errors on ultra-deep tail puts (`K < $745`), hurting Hybrid early stopping (`43/45` epochs, `2,874 s`).
+- **v2 (Time-value + kink-focused):** Split price into $V/K = \text{smooth\_intrinsic}(x,\tau,r,q) + \text{envelope}\cdot w_{\text{net}}$ (exact formula using zero vol info and **unclipped** `x, tau, r, q`), so the network only learns the small, smooth bump around `S = K`. Also put 50% of random points near `S = K` and short expiries, sampled volatility ($\sqrt{v}, \sqrt{\theta}$) evenly so normal 10–25% vols aren't starved, and added a 100-step `L-BFGS` polish on Model 1.
+
+**Results — Model 1 (Black–Scholes PINN sanity check, `K = $100`, `sigma = 0.20, r = 0.05, q = 0.015`, zero quotes):**
+
+| Version | Rel $L_2$ error | MAPE (`C >= $0.50`) | Price RMSE | Delta MAE | Gamma MAE | Train (s) |
+|---|---:|---:|---:|---:|---:|---:|
+| v1 Naive (`3,000` Adam) | 3.897% | 14.10% | $0.592 | 0.04136 | 0.005290 | 111.28 |
+| **v2 Time-Value (`2,500` Adam + `100` L-BFGS)** | **0.413%** | **1.35%** | **$0.063** | **0.00552** | **0.001089** | **76.95** |
+
+<img src="figures/pinn_bs_sanity.png" width="1000">
+
+**Results — Quote-free SPX 2023 (`702,009` quotes, 44 Wednesdays `2023-03-01` to `2023-12-27`, 1-day lag Tue → Wed):**
+
+| Model | RMSE ($) | MdAE ($) | MAPE (%) | Train (s) | Pred (s) |
+|---|---:|---:|---:|---:|---:|
+| BS zero-mean hist vol | 35.778 | 8.767 | 40.48 | 0.02 | 0.219 |
+| BS VIX | 27.614 | 9.173 | 56.96 | 0.00 | 0.205 |
+| BS lagged IV (needs yesterday's quote) | 3.188 | 1.216 | 6.90 | 0.00 | 0.215 |
+| Heston FFT (1-day calib) | 16.171 | 2.732 | 18.11 | 191.25 | 4.047 |
+| Random Forest (quote-free) | 9.463 | 2.448 | 24.07 | 248.74 | 1.942 |
+| GBM (quote-free) | 9.415 | 2.234 | 17.85 | 59.61 | 4.137 |
+| MLP (quote-free) | 15.438 | 3.732 | 58.03 | 183.86 | 0.667 |
+| LSTM (quote-free) | 14.899 | 3.199 | 26.94 | 439.13 | 2.952 |
+| GAN (quote-free) | 12.563 | 2.932 | 49.33 | 399.66 | 0.695 |
+| Heston PINN pure physics (v1 naive) | 112.574 | 84.616 | 2557.76 | 295.07 | 0.662 |
+| Heston PINN hybrid (v1 naive) | 28.161 | 8.368 | 346.63 | 2874.47 | 0.657 |
+| **Heston PINN pure physics (v2)** | **21.145** | **7.057** | **51.95** | **310.98** | **0.540** |
+| **Heston PINN hybrid data + PDE (v2)** | **15.352** | **4.100** | **66.50** | **820.40** | **0.549** |
+
+*(v2 Pure-Physics vs. Heston FFT solver gap: **$13.897 RMSE, $4.751 MdAE** across all 702,009 quotes; **$15.017 RMSE, $5.861 MdAE** inside Heston's `[0.8, 1.2] × [7–365d]` core. v2 Hybrid early-stopped at mean `28.6` epochs [range `18–35`], reaching `$12.16–$15.01` monthly test RMSE in Aug–Dec 2023. Saved to `source/data/pinn_spx_2023_1day_quote_free_overlay.{csv,tex}` and `*_buckets.csv`.)*
+
+**Supplemental — Unquoted on Tuesday (`30,895` Wednesday quotes where `BS-Lag` is `NaN`):**
+
+| Model | RMSE ($) | MdAE ($) | MAPE (%) |
+|---|---:|---:|---:|
+| Heston FFT (1-day calib) | **4.172** | **1.679** | **9.43** |
+| Heston PINN pure physics (v1 → **v2**) | 114.890 → **10.062** | 100.338 → **2.839** | 3562.60 → **25.48** |
+| Heston PINN hybrid (v1 → **v2**) | 20.151 → **6.459** | 5.806 → **2.249** | 347.80 → **65.63** |
+
+<img src="figures/pinn_heston_greeks.png" width="1000">
+
+<img src="figures/heatmap_winner_spx_2023_1day_quote_free_with_pinn.png" width="1000">
+
+<img src="figures/heatmap_rmse_grid_spx_2023_1day_quote_free_with_pinn.png" width="1000">
+
+**Key plain-English takeaways (viva-ready):**
+- **v2 fixed everything:** BS sanity error dropped **9×** (`3.90% → 0.413%`, easily beating `< 1%`). Pure-Physics Heston dropped **5×** (`$112.57 → $21.15`, gap vs. FFT `$13.90`). Hybrid dropped to **`$15.35`** — beating **both** Heston (`$16.17`) and quote-free MLP (`$15.44`) — while running **3.5× faster** (`2,874 s → 820 s`) and pricing 702k quotes in **`0.55 s`** (**7.4× faster** than Heston FFT).
+- **Why random collocation points > sparse market quotes for the PDE:** Market quotes only sit at traded strikes/expiries with gaps in between; random synthetic points cover the entire grid for free so the PDE stays smooth everywhere.
+- **Why Hybrid can still price new/unquoted options:** It only learns from *earlier months'* liquid options during training and needs **no `iv_lag`** at test time — proven on the **30,895** unquoted-Tuesday quotes (`$6.46` RMSE, `$2.25` MdAE where `BS-Lag` cannot even produce a price).
+- **Why quote-free instead of adding `iv_lag` (or building a `BS-Lag` residual PINN):** Tuesday's 5 Heston knobs already summarise yesterday's smile without needing each option's own old quote. Building a residual PINN on top of `BS-Lag` isn't worth doing here because: (1) it requires `iv_lag`, so it still fails on brand-new/illiquid options; (2) over a 1-day lag, `BS-Lag`'s `$3.19` miss is mostly random overnight news (even RF and GBM lose 52/64 cells to it); and (3) a different `iv_lag` per strike breaks a single-volatility PDE. *(It makes much more sense as future work over 5–20 day horizons using no-arbitrage guardrails.)*
+- **Where PINNs win on the heatmap:** Across **all 11 models**, `PINN-Pure` wins **2 cells** — even beating `BS-Lag` on short-dated far-upside calls (`K/S = 1.2–1.5`, `0–7d`: `$2.63` vs. `$3.25`; `7–15d`: `$1.62` vs. `$1.72`). Excluding `BS-Lag` (10 quote-free models), PINNs win **5 of 64 cells**: `PINN-Pure` adds two long-dated near-ATM LEAPS cells (`0.95–1.00`, `180–365d`: `$11.93` vs. Heston `$12.15`; `365–730d`: `$16.12` vs. RF `$17.12`), and `PINN-Hyb` wins the big `365–730d` downside-put cell (`0.80–0.90`, `n = 4,314`, **`$11.87`** vs. GBM `$12.32` and Heston `$24.63` — cutting Heston's error in half). On downside puts (`0.5–0.9`), Hybrid gets the best of both worlds: PDE keeps short expiries calm (`$1.61–$3.53` vs. MLP `$8.00–$13.22`) while real data fixes long expiries (`$5.66–$11.87` vs. Heston `$10.55–$24.63`).
+- **Why Heston still beats PINNs in the calm middle:** Every Tuesday night, Heston FFT is fitted *specifically* to the calm middle (`0.8–1.2`, `7–365d`) and solves its formula exactly — beating every quote-free ML model there too. Pure-Physics PINN only approximates that 9D formula inside a small net, while Hybrid must predict sharp dollar prices directly across *all* strikes at once (unlike Round 2's ML models, which predict smoother IV and let Black–Scholes draw the sharp curve). Hybrid trades a few dollars in the calm middle to slash Heston's wing/LEAPS errors in half — which is why Hybrid still beats Heston overall (`$15.35` vs. `$16.17`).
+- **Why Heston & PINNs still matter even when `BS-Lag` (`$3.19`) or `GBM` (`$9.42`) win overall:** (1) **Smooth hedging Greeks** (`GBM`/`RF` are staircase step functions with useless derivatives, and Heston FFT finite differences spike violently to `0.0139` Gamma vs. true `0.0072` in `pinn_heston_greeks.png`, whereas PINN `autograd` gives smooth curves instantly — noting honestly that the compact 9D Heston net slightly flattens the 14d Gamma peak to `~0.0025` and its unclipped raw output dips negative for short-dated `K > S` calls before `$0` clipping); (2) **Pricing new/illiquid/OTC/exotic options** without yesterday's quote; (3) **Crash/scenario stress-testing** where spot and volatility jump together (`rho < 0`) instead of `BS-Lag`'s frozen vol.
+
+---
+
+### 27/12/2026 – Matched-information check: Giving all ML models & Hybrid PINN the exact same Tuesday inputs
+
+**Why this check was needed:** In the quote-free scoreboard above, the two model families did **not** see the exact same Tuesday information:
+- Quote-free ML (`RF, GBM, MLP, LSTM, GAN`) only saw **2 market-mood numbers** from Tuesday (`atm_iv_lag` = Tuesday's 1-month ATM implied vol; `spot_ret` = 1-day index return), so it could not see Tuesday's term structure or skew.
+- Heston Hybrid PINN only saw Tuesday's **5 Heston knobs** (`v0, kappa, theta, xi, rho`), without `atm_iv_lag` or `spot_ret`.
+
+**What changed (`source/ML_models/ablation_heston_features.py`):** We re-ran all quote-free models on the exact same `702,009` SPX 2023 quotes (44 Wednesdays, 10 expanding monthly retrains, zero option-specific `iv_lag`), keeping every model's Round 2 / v2 setup identical (`vega²`-weighted IV loss for ML; `128–128–64 SiLU` from scratch + PDE guardrail for `PINN-Hyb+`) and changing **only** the Tuesday market inputs:
+- **`RF+, GBM+, MLP+, LSTM+, GAN+`:** base 8 quote-free features **+ Tuesday's 5 Heston knobs** (`13` features total).
+- **`PINN-Hyb+`:** base 9 Heston inputs **+ `atm_iv_lag` + `spot_ret`** (`11` inputs total).
+- **`GBM+Surf` (zero-calibration check):** base 8 features + 2 free Tuesday chain stats (`term_slope_lag` = 6m − 1m ATM IV, `[-0.0081, 0.0292]`; `skew_lag` = OTM put − OTM call IV, `[0.0637, 0.1210]`), needing `0 s` of Heston calibration.
+
+**Results — Before vs. After Matched Information (`702,009` quotes; Calm Middle = `K/S ∈ [0.90, 1.20], 7–365d`, `n = 377,294`; Wings = `n = 324,715`):**
+
+| Model (Before → **Matched-Info**) | Overall RMSE ($) | MdAE ($) | MAPE (%) | Calm Middle ($) | Wings ($) | Unquoted Tue (`30,895`) RMSE / MdAE ($) | Cell Wins (`/64`) | Train (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Heston FFT (1-day calib) | 16.171 | 2.732 | 18.11 | **5.521** | 23.020 | **4.172** / 1.679 | 33 → **32** | 191.25 |
+| `GBM+Surf` (free Tue slope/skew, `0 s` calib) | 9.631 | 2.255 | 17.76 | 8.698 | 10.614 | 4.807 / 1.386 | — | 116.70 |
+| `RF` → **`RF+` (+5 Heston knobs)** | 9.463 → **8.967** | 2.382 | 27.03 | 8.568 | **9.410** | 5.546 / 1.359 | 3 → **9** | 320.02 |
+| `GBM` → **`GBM+` (+5 Heston knobs)** | 9.415 → **9.125** | **2.202** | **16.74** | 8.490 | 9.811 | 4.519 / **1.327** | 22 → **12** | 61.18 |
+| `MLP` → **`MLP+` (+5 Heston knobs)** | 15.438 → 16.267 | 3.159 | 42.35 | 16.516 | 15.973 | 9.997 / 1.813 | 1 → 0 | 246.31 |
+| `LSTM` → **`LSTM+` (+5 Heston knobs)** | 14.899 → **11.008** | 2.917 | 29.21 | 9.798 | 12.264 | 5.405 / 1.715 | 0 → 0 | 1220.21 |
+| `GAN` → **`GAN+` (+5 Heston knobs)** | 12.563 → 16.186 | 3.810 | 83.14 | 15.438 | 17.013 | 12.865 / 1.830 | 0 → 1 | 527.31 |
+| `PINN-Pure` (unchanged, zero quotes) | 21.145 | 7.057 | 51.95 | — | — | 10.062 / 2.839 | 4 → **3** | 310.98 |
+| `PINN-Hyb` → **`PINN-Hyb+` (+`atm_iv`, `ret`)** | 15.352 → **14.244** | 3.585 | 64.89 | **8.772** | 18.687 | 5.699 / 2.165 | 1 → **7** | 1975.62 |
+
+*(Early-stopping epochs across the 10 retrains: `MLP+` mean `15.5` [8–29], `LSTM+` `12.0` [8–21], `GAN+` `15.7` [8–45], `PINN-Hyb+` `28.0` [14–35], reaching `$11.80` monthly RMSE in Nov 2023. Saved to `source/data/ablation_heston_features_spx_2023.{csv,tex}`, `*_buckets.csv`, and `ablation_heston_features_unquoted_tuesday.csv`.)*
+
+<img src="figures/heatmap_ablation_heston_features_spx_2023.png" width="1000">
+
+<img src="figures/heatmap_ablation_rmse_grid_spx_2023.png" width="1000">
+
+**Key plain-English takeaways:**
+- **Heston still dominates the calm middle (`33 → 32` cells, `$5.52` vs. `$8.49+`):** Giving ML the exact same 5 Tuesday Heston knobs did **not** let trees or nets take Heston's core. Why? Heston FFT plugs those 5 knobs straight into an exact pricing equation, whereas ML only sees ~8–44 unique historical Tuesdays across 2023 (all ~16k quotes on a single day share identical knobs) — too few unique days to learn an exact 9D physics formula from scratch.
+- **Trees set new quote-free records & `LSTM+` surges:** `RF+` hits **`$8.97`** RMSE (first quote-free model under `$9`), `GBM+` hits **`$9.13`** with the best quote-free MdAE (**`$2.20`**) and MAPE (**`16.74%`**, beating Heston's `18.11%`) plus the lowest median error on brand-new unquoted contracts (**`$1.33`**), and **`LSTM+` drops 26% (`$14.90 → $11.01`)** to become #1 neural network because its 5-week rolling window smooths single-day calibration jitter. Raw 2-point `GBM+Surf` (`$9.63`) slightly trailed base `GBM` (`$9.42`), showing Heston's 5 structural knobs carry cleaner information than noisy 2-point IV differences.
+- **Controlled proof that the PDE guardrail prevents overfitting (`PINN-Hyb+` vs. `MLP+` & `GAN+`):** On the **exact same `128–128–64 SiLU` network and exact same Tuesday inputs**, unconstrained `MLP+` (`$15.44 → $16.27`, middle `$16.52`) and `GAN+` (`$12.56 → $16.19`, middle `$15.44`) got *worse* — with only ~8–44 unique historical Tuesdays, they memorised noisy daily knob quirks and failed on unseen Wednesdays. By contrast, **`PINN-Hyb+` improved (`$15.35 → $14.24`, middle `$8.77`)** — nearly **2× more accurate than `MLP+` in the calm middle** and on brand-new unquoted contracts (`$5.70` vs. `$10.00`) — proving the Heston PDE residual forces physically smooth behaviour and stops date-level overfitting.
+- **Clean 4-zone quote-free heatmap (`PINN-Hyb+` captures a 7-cell LEAPS block):** Giving `PINN-Hyb+` `atm_iv_lag` and `spot_ret` doubled PINN wins from `5` to **`10` of `64` cells**, sweeping an entire **7-cell gold block of long-dated LEAPS (`180–730d`, `K/S = 0.80–1.05`, `35,432` quotes)** at `$7.41–$16.02` (beating Heston `$12.15–$24.75` and `MLP+` `$14.20–$34.98`). *Why?* Heston's 5 knobs are fitted mostly to shorter expiries so its curve drifts by 1–2 years, while trees get jagged where long-dated quotes are sparser; `PINN-Hyb+` blends smooth physics extrapolation with real past LEAPS quotes. The quote-free map now divides cleanly into 4 specialist zones — an ideal setup for Chapter 7's adaptive selector: **(1) Calm middle → Heston (32 cells); (2) Short/medium downside skew & `0–7d` → `GBM+` (12) & `RF+` (9); (3) Long-dated LEAPS (`180–730d`) → `PINN-Hyb+` (7); (4) Short-dated far-upside calls → `PINN-Pure` (3) & `GAN+` (1).**
+
+---
+
+### 28/12/2026 – SPX 2023 Time-Series Comparison (Weekly RMSE vs. VIX & Single-Option Paths)
+
+**Work:** Built `source/ML_models/spx_2023_time_series.py` (100% offline using existing 2023 caches + saved `pinn_heston_pure.pt`; exact matched-info overall RMSEs reproduced bit-for-bit: `RF+ $8.967`, `GBM+ $9.125`, `PINN-Hyb+ $14.244`, `Heston $16.171`, `PINN-Pure $21.145`, `BS-VIX $27.614`, `BS-Lag $3.188`). Saved per-Wednesday errors to `source/data/spx_2023_weekly_rmse_timeseries.csv`.
+
+<img src="figures/spx_2023_weekly_rmse_timeseries.png" width="1000">
+
+<img src="figures/spx_2023_option_lifetime_timeseries.png" width="1000">
+
+**Key plain-English takeaways:**
+- **June 2023 regime-shift proof (why trees need physics backup!):** When VIX suddenly fell into an unseen low-vol regime in June 2023 (`17.5% → 13.7%`), trees (`GBM+`, `RF+`) could not extrapolate outside Jan–May's training range and spiked to **`$21.90` / `$20.46` overall** (and **`$37.61` / `$37.43` on LEAPS** on June 28). Meanwhile **`PINN-Hyb+` stayed calm (`$13.89` June monthly RMSE; `$10.76–$11.37` on LEAPS)** because its Heston PDE extrapolates smoothly into unseen volatility levels. Once June entered the training pool in July, `GBM+` snapped right back to `$4–$8`.
+- **March 15 SVB shock (`VIX = 23.7%`):** Every model spiked together when volatility jumped overnight (`Heston $24.69`, `PINN-Hyb+ $26.67`, `GBM+ $19.39`, even `BS-Lag $7.68`), showing why volatility regime matters for the adaptive selector.
+- **Consistent LEAPS win & single-option paths:** From Aug–Dec 2023, `PINN-Hyb+` stays steadily below Heston week after week (`$5.38–$9.20` vs. `$11.17–$22.28` in Panel b). On the two individual 44-week SPX contracts, `PINN-Hyb+` wins the near-ATM Dec-2023 call (`K = $4,025`: **`$5.80`** vs. `GBM+ $8.59`, `Heston $9.18`), while the Dec-2024 LEAPS downside put (`K = $3,500`) visually exposes Heston's systematic **`−$20` to `−$55` underpricing** (`$27.91` RMSE) compared to `GBM+` (`$10.19`) and `PINN-Hyb+` (`$14.10`).
+
+---
+
+### 28/12/2026 – Cross-Sector 2023 Benchmark (11 SPDR Sector ETFs + SPX)
+
+**Aims & setup (`source/ML_models/sector_benchmark_2023.py`):** Test whether model rankings change across different US market sectors — motivating a **sector-aware Adaptive Selector**. All **11 SPDR Sector ETFs** (`XLB`–`XLY`) were run separately on 2023 weekly Wednesdays (1-day lag Tue → Wed, 10 expanding monthly retrains Mar–Dec, strict matched-info quote-free inputs: ID + Tuesday's 2 mood stats + Tuesday's 5 Heston knobs, zero `iv_lag`; `PINN-Hyb+` scales its data loss by each ETF's median share price instead of SPX's `$4,000`), with **SPX** appended from the verified matched-info benchmark. Because ETF options are American with quarterly lump dividends, we kept only dividend-free contracts (`q = 0`), leaving `40` clean test weeks per ETF (`~4` Tuesdays immediately before Mar/Jun/Sep/Dec ex-dividend dates have no `>= 7d` dividend-free options left and are cleanly skipped by Heston). To compare cheap (`XLF ~$33`) and expensive (`XLK ~$166`, `SPX ~$4,326`) tickers fairly, RMSE is normalised to **basis points of spot** (`10,000 × RMSE / mean_Spot`, where `100 bps = 1%` of share price), and the heatmap colour / dot plot show **ratio vs. Heston** (`< 1.0` beats Heston).
+
+**Results — Normalised RMSE in bps of spot (sorted calm → volatile; bold = best quote-free model; saved in `source/data/sector_benchmark_2023_{rmse,bps}.csv` & `*_summary.tex`):**
+
+| Sector (Med IV, `N`) | BS-Hist | BS-VIX | Heston | `RF+` | `GBM+` | `MLP+` | `LSTM+` | `GAN+` | `PINN-Pure` | `PINN-Hyb+` | `BS-Lag` | Quote-Free Winner |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `XLV` Health Care (`17.1%`, `16,512`) | 29.9 | 30.0 | 21.1 | **17.1** | 18.1 | 87.9 | 87.0 | 86.7 | 30.3 | 68.1 | 16.0 | **`RF+`** (`$0.225`) |
+| `XLP` Cons. Staples (`17.4%`, `10,491`) | 30.7 | 35.7 | 25.4 | **22.5** | 23.1 | 102.4 | 102.1 | 105.4 | 34.6 | 93.4 | 20.2 | **`RF+`** (`$0.164`) |
+| `XLI` Industrials (`20.1%`, `14,636`) | 31.8 | 24.6 | 20.5 | **18.0** | 18.8 | 52.9 | 45.1 | 27.1 | 24.6 | 78.3 | 15.0 | **`RF+`** (`$0.186`) |
+| `XLB` Materials (`20.7%`, `11,040`) | 34.5 | 31.4 | 24.4 | 22.5 | **21.6** | 119.5 | 37.7 | 84.7 | 29.6 | 89.1 | 18.4 | **`GBM+`** (`$0.173`) |
+| `XLU` Utilities (`21.1%`, `10,838`) | 34.0 | 33.4 | 28.3 | **25.5** | 27.4 | 113.6 | 106.1 | 105.6 | 30.0 | 76.8 | 22.0 | **`RF+`** (`$0.165`) |
+| `XLC` Comm. Svcs (`23.7%`, `10,285`) | 40.8 | 45.5 | 28.0 | **27.1** | 27.5 | 64.3 | 73.5 | 90.0 | 30.2 | 90.9 | 22.0 | **`RF+`** (`$0.174`) |
+| `XLK` Technology (`25.1%`, `21,520`) | 29.4 | 36.6 | 18.9 | 18.6 | **18.4** | 100.0 | 37.5 | 75.9 | 20.3 | 53.4 | 14.5 | **`GBM+`** (`$0.305`) |
+| `XLY` Cons. Discret. (`25.8%`, `21,976`) | 32.0 | 45.6 | 20.0 | 20.5 | **19.8** | 80.5 | 53.4 | 45.3 | 20.6 | 68.3 | 15.2 | **`GBM+`** (`$0.317`) |
+| `XLF` Financials (`26.3%`, `8,073`) | 35.2 | 32.5 | 25.5 | 23.0 | **22.3** | 102.3 | 98.8 | 101.7 | 27.3 | 93.2 | 16.5 | **`GBM+`** (`$0.075`) |
+| `XLRE` Real Estate (`26.6%`, `1,313`) | 43.3 | 49.1 | 30.9 | 28.5 | **27.3** | 39.6 | 50.8 | 44.4 | 34.0 | 111.0 | 22.7 | **`GBM+`** (`$0.100`) |
+| `XLE` Energy (`27.4%`, `17,955`) | 30.2 | 55.4 | **15.9** | 18.2 | 19.9 | 91.4 | 92.0 | 55.5 | 17.3 | 71.6 | 16.0 | **`Heston`** (`$0.134`) |
+| `SPX` S&P 500 (`16.2%`, `702,009`) | 82.7 | 63.8 | 37.4 | **20.7** | 21.1 | 37.6 | 25.4 | 37.4 | 48.9 | 32.9 | 7.4 | **`RF+`** (`$8.97`) |
+
+<img src="figures/heatmap_sector_vs_model_2023.png" width="1000">
+
+<img src="figures/dotplot_sector_relative_rmse_2023.png" width="1000">
+
+**Key plain-English takeaways (motivating a sector-aware Adaptive Selector):**
+- **Clean calm-to-volatile sector staircase:** Sorting sectors by typical implied vol splits winners cleanly: **calm/defensive sectors (`17–24%` IV: `XLV, XLP, XLI, XLU, XLC`, plus `SPX`) favour `RF+`** (5 of 6 ETFs), **higher-vol cyclical/tech/rate sectors (`21–27%` IV: `XLB, XLK, XLY, XLF, XLRE`) favour `GBM+`** (5 of 6), and the **most volatile commodity sector (`XLE` Energy, `27.4%` IV) favours stochastic-volatility physics — `Heston` (`15.9 bps`) even beats `BS-Lag` (`16.0 bps`)!**
+- **Zero-shot transfer triumph for `PINN-Pure`:** Trained **once** on synthetic numbers with **zero** ETF training quotes, `PINN-Pure` (`17.3–34.6 bps`) closely shadows `Heston FFT` across **every single sector** (`XLE 17.3`, `XLK 20.3`, `XLY 20.6` bps) — beating every data-trained neural net on all 11 ETFs, and even beating **`RF+` (`18.2`) and `GBM+` (`19.9`) on Energy (`XLE`)**!
+- **Why data-trained neural nets (`MLP+`, `LSTM+`, `GAN+`, `PINN-Hyb+`) failed on small ETFs (`40–111 bps`) while thriving on `SPX` (`25–38 bps`):** **Data starvation!** Our `128–128–64` network (`~27k` weights) has `702,009` quotes on SPX, but only `1,313–21,976` total quotes per ETF (just `312–5,173` rows in March!). Training a big neural net separately from scratch per thin ETF either overfits tiny validation splits (`MLP+/LSTM+/GAN+`) or gets too few gradient steps (`PINN-Hyb+`). By contrast, **trees (`RF+/GBM+`)** and **physics models (`Heston`, zero-shot `PINN-Pure`)** stay rock-solid even on thin markets like `XLRE` (`1,313` quotes). *(Future fix: pool all 11 ETFs into one cross-sector NN or warm-start `PINN-Hyb+` from `PINN-Pure`.)*
+- **Why `BS-VIX` fails on high-vol sectors & why Heston is closer on ETFs than SPX:** S&P 500 `VIX (~16%)` badly underestimates sector vol on Energy (`55.4 bps`), Real Estate (`49.1 bps`), and Discretionary (`45.6 bps`). Meanwhile, Heston is much tighter on ETFs (`15.9–30.9 bps`) than SPX (`37.4 bps`) because the ETF dividend-free filter keeps mostly `< 90d` contracts (Heston's sweet spot) and drops the `1–2`-year LEAPS where SPX Heston drifts.
+
+
+
 
