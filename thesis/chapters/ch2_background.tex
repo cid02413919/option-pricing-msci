@@ -1,11 +1,464 @@
 \chapter{Financial and Mathematical Background}
 \label{ch:background}
 
-\todo{5--6 pages: European/American payoffs \citep{hull2021}, stylized facts \citep{cont2001,farhadi2003}, Black--Scholes--Merton \citep{blackscholes1973}, Heston (1993) derivation and little-trap CF \citep{heston1993,rouah2013,albrecher2007}, rough volatility \citep{gatheral2018}, ML and PINN literature \citep{hutchinson1994,raissi2019,hainaut2024,milyushkov2025}.}
+Pricing an option requires mapping today's observable market state onto the risk-neutral
+expected value of an uncertain future payoff. Three modelling paradigms address this task:
+parametric continuous-time stochastic processes, non-parametric machine learning
+regressors, and physics-informed neural networks (PINNs) that embed no-arbitrage
+differential equations into gradient-based learning. This chapter develops the financial
+intuition, mathematical structure, and failure modes of each family, setting up our
+experimental design in Chapter~\ref{ch:methodology} and empirical benchmarks in
+Chapters~\ref{ch:classical}--\ref{ch:pinn}.
 
+% =============================================================================
 \section{Options and Stylized Facts of Returns}
+\label{sec:bg_options_stylized}
+% =============================================================================
+
+\paragraph{Option contracts and exercise styles.}
+Symmetric forward contracts lock in a future price but expose holders equally to downside
+losses and upside gains. Options break this symmetry by separating the \emph{right} to
+trade from the \emph{obligation} \citep{hull2021}. A call grants the right to buy an asset
+at strike price $K$ on or before expiry $T$; a put grants the right to sell at $K$. Suppose
+the S\&P~500 trades at $S_0 = \$4{,}500$ and an investor buys a three-month call at
+$K = \$4{,}600$ for $\$110$. If the index finishes at $S_T = \$4{,}800$, exercise yields
+$\$200$ ($\$90$ net profit); if $S_T = \$4{,}200$, the contract expires worthless and loss
+is capped at the $\$110$ premium. Conversely, a put at $K = \$4{,}400$ insures against drops
+below $\$4{,}400$.
+
+At expiry ($\tau = T - t = 0$), rational exercise fixes the terminal payoffs:
+\begin{equation}
+    V_C(S_T, T) = \max(S_T - K, 0),
+    \qquad
+    V_P(S_T, T) = \max(K - S_T, 0).
+    \label{eq:bg_terminal_payoffs}
+\end{equation}
+Before expiry ($\tau > 0$), option value $V(S_t, t)$ equals immediate exercise value
+(\emph{intrinsic value}) plus non-negative \emph{time value}. Moneyness is measured via
+$K/S_t$ or forward log-moneyness $\ln(K/F)$, where $F = S_t e^{(r-q)\tau}$ is the forward
+price under continuously compounded risk-free rate $r$ and dividend yield $q$. Options near
+$S_t \approx K$ are at-the-money (ATM); calls with $K < S_t$ (puts with $K > S_t$) are
+in-the-money (ITM), and calls with $K > S_t$ (puts with $K < S_t$) are out-of-the-money
+(OTM).
+
+\emph{European} options (such as S\&P~500 index contracts, \texttt{SPX}) allow exercise
+only at $T$, whereas \emph{American} options (single stocks and SPDR Sector ETFs) allow
+exercise at any $t \le T$, creating a free-boundary stopping problem \citep{hull2021}.
+Crucially, when an asset pays no dividends before expiry ($q = 0$), exercising an American
+call early is never optimal: early exercise yields $S_t - K$, sacrificing both interest on
+cash $K$ and downside insurance if $S_T < K$. Indeed, no-arbitrage requires
+$C_t \ge S_t - K e^{-r\tau} > S_t - K$ for $r, \tau > 0$, so $C_t^{\text{Am}} =
+C_t^{\text{Eur}}$ on dividend-free intervals---justifying our European treatment of
+dividend-filtered ETF calls in Chapter~\ref{ch:methodology}.
+
+\paragraph{No-arbitrage and put--call parity.}
+No-arbitrage dictates that two portfolios with identical payoffs in every state at $T$ must
+have equal value at $t < T$ \citep{hull2021}. Portfolio~A (one European call $C_t$ plus
+cash $K e^{-r\tau}$) and Portfolio~B (one European put $P_t$ plus $e^{-q\tau}$ asset units
+with reinvested dividends) both pay $\max(S_T, K)$ at $T$, enforcing \emph{put--call
+parity}:
+\begin{equation}
+    C_t - P_t = S_t e^{-q\tau} - K e^{-r\tau} = e^{-r\tau}(F - K).
+    \label{eq:bg_put_call_parity}
+\end{equation}
+Any price gap lets a trader buy the cheaper bundle, short the dearer one, and lock in
+riskless profit. Equation~\eqref{eq:bg_put_call_parity} therefore converts any European
+call pricer directly into an arbitrage-consistent put pricer.
+
+\paragraph{Stylized facts of asset returns.}
+Valuing $V(S_t, t)$ requires modelling log-returns $r_t = \ln(S_t / S_{t-\Delta t})$.
+Real markets systematically violate independent Gaussian returns across three empirical
+\emph{stylized facts} \citep{cont2001, farhadi2003}:
+\begin{enumerate}
+    \item \textbf{Heavy tails (excess kurtosis):} Return distributions exhibit fourth
+    standardized moment $\kappa_4 = \EE[(r_t - \mu)^4]/\sigma^4 \gg 3$ and power-law tails
+    \citep{cont2001, farhadi2003}. At $16\%$ annualised Gaussian volatility ($\approx 1\%$
+    daily), a $5\%$ one-day drop is a five-sigma event expected once every $14{,}000$ years,
+    yet equity indices suffer such crashes every few years.
+    \item \textbf{Volatility clustering:} Raw returns are nearly uncorrelated, but
+    $\lvert r_t \rvert$ and $r_t^2$ display persistent positive autocorrelation over weeks
+    before reverting toward a long-run mean.
+    \item \textbf{Leverage effect:} Market sell-offs trigger sharp volatility spikes,
+    inducing negative return--volatility correlation and negatively skewed index distributions.
+\end{enumerate}
+
+% =============================================================================
 \section{The Black--Scholes--Merton Model}
+\label{sec:bg_bsm}
+% =============================================================================
+
+\paragraph{Core idea: dynamic delta hedging.}
+Option pricing once appeared to depend on investors' unobservable expected asset drift
+$\mu$. \citet{blackscholes1973} showed that continuous \emph{delta hedging} eliminates
+first-order spot risk over $\dd t$ \citep{hull2021}. If a dealer sells $100$ calls that
+gain $\$0.50$ per $\$1$ stock rise ($\Delta = 0.50$), holding $50$ shares neutralises small
+price moves: a $\$2$ stock dip loses $\$100$ on shares while gaining $\approx \$100$ on the
+short calls. Because the hedged portfolio is locally riskless, no-arbitrage forces it to
+earn the risk-free rate $r$, cancelling $\mu$ out of the valuation formula.
+
+\paragraph{Mathematical formulation.}
+Assuming frictionless trading and geometric Brownian motion with constant volatility
+$\sigma > 0$ and continuous dividend yield $q$, applying It\^o's lemma to $V(S_t, t)$ inside
+the self-financing hedge $\Pi_t = V - (\partial V / \partial S) S_t$ cancels the random
+increment $\dd W_t$ \citep{hull2021}. Including dividend cash flows and enforcing
+$\dd\Pi_t = r\Pi_t\dd t$ gives the Black--Scholes--Merton (BSM) PDE:
+\begin{equation}
+    \frac{\partial V}{\partial t}
+    + \frac{1}{2}\sigma^2 S^2 \frac{\partial^2 V}{\partial S^2}
+    + (r - q) S \frac{\partial V}{\partial S}
+    - r V = 0.
+    \label{eq:bg_bsm_pde}
+\end{equation}
+By the Feynman--Kac theorem, solving \eqref{eq:bg_bsm_pde} under terminal condition
+\eqref{eq:bg_terminal_payoffs} equals discounted expectation $V(S_t, t) = e^{-r\tau}
+\EE^{\QQ}[V(S_T, T) \mid S_t]$ under the risk-neutral measure $\QQ$, where $S_t$ evolves
+with drift $r - q$:
+\begin{equation}
+    \dd S_t = (r - q) S_t \dd t + \sigma S_t \dd W_t,
+    \label{eq:bg_bsm_sde}
+\end{equation}
+for standard $\QQ$-Brownian motion $W_t$. Physically, changing variables to dimensionless
+log-moneyness $x = \ln(S/K)$ and backward time $\tau = T - t$ transforms
+\eqref{eq:bg_bsm_pde} into a constant-coefficient convection--diffusion (heat) equation
+whose Gaussian Green's function integrates directly against the terminal kink
+\eqref{eq:bg_terminal_payoffs}---and yields the well-conditioned dimensionless operator
+later exploited by our PINNs in Chapter~\ref{ch:pinn}. Since $\ln(S_T/S_t) \sim
+\mathcal{N}\!\bigl((r - q - \tfrac{1}{2}\sigma^2)\tau,\, \sigma^2\tau\bigr)$, European call
+and put prices admit closed forms:
+\begin{align}
+    C_{\text{BS}}(S_t, K, \tau, \sigma, r, q)
+        &= S_t e^{-q\tau}\Phi(d_1) - K e^{-r\tau}\Phi(d_2),
+        \label{eq:bg_bsm_call} \\
+    P_{\text{BS}}(S_t, K, \tau, \sigma, r, q)
+        &= K e^{-r\tau}\Phi(-d_2) - S_t e^{-q\tau}\Phi(-d_1),
+        \label{eq:bg_bsm_put}
+\end{align}
+where $\Phi(\cdot)$ and $\phi(\cdot)$ are the standard normal CDF and PDF, and
+\begin{equation}
+    d_1 = \frac{\ln(S_t / K) + \bigl(r - q + \tfrac{1}{2}\sigma^2\bigr)\tau}{\sigma\sqrt{\tau}},
+    \qquad
+    d_2 = d_1 - \sigma\sqrt{\tau}.
+    \label{eq:bg_d1_d2}
+\end{equation}
+Analytical differentiation gives the hedging \emph{Greeks}: call delta
+$\Delta_C = \partial C_{\text{BS}}/\partial S_t = e^{-q\tau}\Phi(d_1)$ (put delta
+$\Delta_P = -e^{-q\tau}\Phi(-d_1)$), convexity gamma
+$\Gamma = \partial^2 V_{\text{BS}}/\partial S_t^2 = e^{-q\tau}\phi(d_1)/(S_t\sigma\sqrt{\tau})$,
+and volatility sensitivity vega $\mathcal{V} = \partial V_{\text{BS}}/\partial\sigma =
+S_t e^{-q\tau}\phi(d_1)\sqrt{\tau}$, which peaks near $S_t \approx F$ and vanishes in the
+deep wings.
+
+\paragraph{Strengths, failure mode, and implied volatility.}
+BSM provides sub-millisecond pricing, exact analytical Greeks, and guaranteed put--call
+parity. Its failure mode stems from constant $\sigma$: thin log-normal tails severely
+underprice crash-sensitive OTM puts \citep{cont2001, farhadi2003}. Traders instead invert
+$C_{\text{BS}}(S_t, K, \tau, \sigma_{\text{imp}}, r, q) = C_{\text{mkt}}$ (unique because
+$\mathcal{V} > 0$) to quote \emph{implied volatility} $\sigma_{\text{imp}}(K, \tau)$. On a
+typical SPX session where 30-day ATM options trade at $\sigma_{\text{imp}} \approx 15\%$,
+downside puts at $K/S_t = 0.85$ routinely exceed $\sigma_{\text{imp}} \approx 26\%$. This
+persistent downward \emph{skew} and curved \emph{smile} across $(K/S_t, \tau)$ shows that
+BSM serves primarily as a quoting bijection rather than a realistic return process.
+
+% =============================================================================
 \section{The Heston Stochastic Volatility Model}
+\label{sec:bg_heston}
+% =============================================================================
+
+\paragraph{Core idea: mean-reverting correlated variance.}
+To produce volatility smiles from underlying dynamics rather than strike-specific overrides,
+\citet{heston1993} lets instantaneous variance $v_t = \sigma_t^2$ evolve as a
+mean-reverting square-root diffusion correlated with spot shocks. Mean reversion toward
+$\theta$ at rate $\kappa$ captures volatility clustering; volatility of variance $\xi$
+fattens both tails (smile curvature); and negative spot--variance correlation $\rho < 0$
+raises volatility during market drops, generating asymmetric equity skew.
+
+\paragraph{SDEs, bivariate PDE, and little-trap characteristic function.}
+Under $\QQ$ (with linear volatility risk premia absorbed into calibrated $\kappa$ and
+$\theta$), spot $S_t$ and variance $v_t$ follow \citep{heston1993, rouah2013}:
+\begin{align}
+    \dd S_t &= (r - q) S_t \dd t + \sqrt{v_t}\, S_t \dd W_t^{(1)},
+    \label{eq:bg_heston_sde_s} \\
+    \dd v_t &= \kappa(\theta - v_t)\dd t + \xi \sqrt{v_t}\dd W_t^{(2)},
+    \qquad \EE^{\QQ}\!\bigl[\dd W_t^{(1)}\dd W_t^{(2)}\bigr] = \rho\dd t,
+    \label{eq:bg_heston_sde_v}
+\end{align}
+from initial variance $v_0 > 0$ ($\xi$ is written \texttt{sigma\_v} in code). Satisfying the
+\emph{Feller condition} $2\kappa\theta \ge \xi^2$ keeps $v_t > 0$ strictly, though steep
+market skews often push $\xi^2 > 2\kappa\theta$ and motivate soft calibration penalties.
+Because variance $v_t$ is not a directly traded security, delta hedging with $S_t$ alone
+cannot cancel $\dd W_t^{(2)}$; completing the hedge requires pairing the underlying with a
+second option contract of distinct vega exposure \citep{hull2021, rouah2013}. No-arbitrage
+across strikes and expiries then enforces a consistent market price of volatility risk
+(absorbed linearly into $\kappa$ and $\theta$), yielding the bivariate Heston PDE for
+$V(S, v, t)$:
+\begin{equation}
+    \frac{\partial V}{\partial t}
+    + \frac{1}{2}v S^2 \frac{\partial^2 V}{\partial S^2}
+    + \rho\xi v S \frac{\partial^2 V}{\partial S \partial v}
+    + \frac{1}{2}\xi^2 v \frac{\partial^2 V}{\partial v^2}
+    + (r - q) S \frac{\partial V}{\partial S}
+    + \kappa(\theta - v)\frac{\partial V}{\partial v}
+    - r V = 0.
+    \label{eq:bg_heston_pde}
+\end{equation}
+
+Although $S_T$ has no closed-form density, the affine dependence of
+\eqref{eq:bg_heston_pde} on $v$ yields an exponential-affine characteristic function
+$\phi(u; \tau) = \EE^{\QQ}[\exp(i u \ln S_T) \mid S_t, v_0]$ governed by two integrable
+Riccati ODEs \citep{heston1993}. Heston's original formulation writes the logarithmic term
+using $g_{\text{orig}} e^{d\tau}$ with $\lvert g_{\text{orig}} e^{d\tau} \rvert > 1$, which
+crosses the negative real branch cut of the principal complex logarithm repeatedly at
+longer maturities and corrupts numerical integration. We instead adopt the
+\citet{albrecher2007} ``little-trap'' representation:
+\begin{equation}
+    \phi(u; \tau)
+    = \exp\!\bigl(i u [\ln S_t + (r - q)\tau] + C(u, \tau) + D(u, \tau) v_0\bigr),
+    \label{eq:bg_heston_cf}
+\end{equation}
+with $\beta(u) = \kappa - i\rho\xi u$, $d(u) = \sqrt{\beta(u)^2 + \xi^2(i u + u^2)}$,
+$g(u) = (\beta(u) - d(u))/(\beta(u) + d(u))$, and
+\begin{equation}
+    C(u, \tau) = \frac{\kappa\theta}{\xi^2}\!\left[
+        (\beta - d)\tau - 2\ln\!\left(\frac{1 - g e^{-d\tau}}{1 - g}\right)
+    \right],
+    \qquad
+    D(u, \tau) = \frac{\beta - d}{\xi^2}\!\left(\frac{1 - e^{-d\tau}}{1 - g e^{-d\tau}}\right).
+    \label{eq:bg_heston_little_trap}
+\end{equation}
+Because $\lvert g e^{-d\tau} \rvert < 1$ for $\tau > 0$, $1 - g e^{-d\tau}$ never crosses
+the branch cut \citep{albrecher2007, rouah2013}.
+
+Our codebase inverts $\phi(u; \tau)$ in two ways. For exact single-option prices and
+reference Greeks, Gil-Pelaez quadrature evaluates $C_t = S_t e^{-q\tau} P_1 - K e^{-r\tau}
+P_2$ via
+\begin{equation}
+    P_2 = \frac{1}{2} + \frac{1}{\pi}\int_0^\infty
+          \operatorname{Re}\!\left[\frac{e^{-i u \ln K}\,\phi(u; \tau)}{i u}\right]\dd u,
+    \qquad
+    P_1 = \frac{1}{2} + \frac{1}{\pi}\int_0^\infty
+          \operatorname{Re}\!\left[\frac{e^{-i u \ln K}\,\phi(u - i; \tau)}{i u\, F}\right]\dd u.
+    \label{eq:bg_heston_p1p2}
+\end{equation}
+For fast whole-chain calibration, multiplying $C_t(k)$ ($k = \ln K$) by $e^{\alpha k}$
+($\alpha > 0$) makes the call price square-integrable as $k \to -\infty$, yielding the
+damped Carr--Madan Fourier transform $\psi(\nu) = e^{-r\tau}\phi(\nu - i(\alpha + 1); \tau)
+/ [\alpha^2 + \alpha - \nu^2 + i(2\alpha + 1)\nu]$ \citep{rouah2013}. One Simpson-weighted
+Fast Fourier Transform (FFT) then prices an $N$-point strike grid per maturity in
+$\mathcal{O}(N \log N)$ time, with puts recovered via \eqref{eq:bg_put_call_parity}, though
+piecewise-linear interpolation between discrete FFT strike knots can introduce numerical
+second-derivative ($\Gamma$) spikes unless a fine grid or direct quadrature
+\eqref{eq:bg_heston_p1p2} is used.
+
+\paragraph{Strengths and exact failure modes.}
+Five global parameters $(v_0, \kappa, \theta, \xi, \rho)$ enforce arbitrage-free surface
+consistency across strikes and expiries. Yet two structural flaws persist on equity
+indices: (i)~smooth Brownian variance ($H = 0.5$) cannot move rapidly over days, forcing ATM
+skew to flatten to a constant as $\tau \to 0$ rather than steepening as in real short-dated
+SPX quotes; and (ii)~a single exponential mean-reversion rate $\kappa$ struggles to fit
+near-term wings and 1--2~year LEAPS simultaneously.
+
+% =============================================================================
 \section{Rough Volatility and Rough Heston}
+\label{sec:bg_rough_heston}
+% =============================================================================
+
+\paragraph{Core idea: fractional memory and short-dated skew.}
+Analysing high-frequency realised volatility across equity indices, \citet{gatheral2018}
+showed that log-volatility increments obey monofractal scaling over lag $\Delta > 0$:
+\begin{equation}
+    \EE\bigl[\lvert \ln\sigma_{t+\Delta} - \ln\sigma_t \rvert^m\bigr]
+    \propto \Delta^{m H},
+    \qquad m > 0,
+    \label{eq:bg_rough_scaling}
+\end{equation}
+with Hurst exponent $H \approx 0.1$---far rougher than Brownian motion ($H = 0.5$). Whereas
+$H = 0.5$ corresponds to uncorrelated increments and $H > 0.5$ to smooth trend persistence,
+$H < 0.5$ implies negatively correlated, anti-persistent increments whose rapid reversals
+create jagged volatility paths at every timescale. Crucially, this roughness reproduces the
+empirical $\tau^{H - 1/2} \approx \tau^{-0.4}$ explosion of short-dated ATM skew as
+$\tau \to 0$ without adding discontinuous jump parameters.
+
+\paragraph{Volterra SDE and fractional Riccati equation.}
+\citet{eleuch2019} replaced Heston's variance drift and diffusion integrals with a singular
+power-law Volterra kernel of order $\alpha = H + \tfrac{1}{2} \in (\tfrac{1}{2}, 1)$:
+\begin{equation}
+    v_t = v_0
+          + \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1}\,\kappa(\theta - v_s)\dd s
+          + \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1}\,\xi\sqrt{v_s}\dd W_s^{(2)},
+    \label{eq:bg_rough_volterra}
+\end{equation}
+recovering standard Heston at $H = 0.5$ ($\alpha = 1$). Because $\alpha - 1 = H -
+\tfrac{1}{2} < 0$, the kernel $(t - s)^{\alpha - 1}$ diverges as $s \to t^-$, amplifying
+instantaneous variance responsiveness over short horizons while decaying as a slow power
+law rather than an exponential at long horizons. Despite losing Markovianity,
+\citet{eleuch2019} proved that $\ln S_T$ retains a semi-affine characteristic function,
+\begin{equation}
+    \phi_{\text{RH}}(u; \tau)
+    = \exp\!\left(
+        i u [\ln S_t + (r - q)\tau]
+        + \kappa\theta \int_0^\tau h(u, s)\dd s
+        + v_0\,\bigl(I^{1-\alpha} h(u, \cdot)\bigr)(\tau)
+    \right),
+    \label{eq:bg_rough_cf}
+\end{equation}
+where $I^\beta f(t) = \frac{1}{\Gamma(\beta)}\int_0^t (t - s)^{\beta - 1} f(s)\dd s$ is the
+Riemann--Liouville fractional integral and $h(u, t)$ solves the fractional Riccati equation
+$h(u, t) = \bigl(I^\alpha F(u, h(u, \cdot))\bigr)(t)$ with $h(u, 0) = 0$ and
+$F(u, h) = \tfrac{1}{2}(-u^2 - i u) + (i\rho\xi u - \kappa)h + \tfrac{1}{2}\xi^2 h^2$.
+
+\paragraph{Strengths and failure mode.}
+Rough Heston steepens short-dated OTM skew with no extra smile parameters once $H$ is
+estimated historically. However, history dependence replaces closed-form ODEs with an
+$\mathcal{O}(N_{\text{steps}}^2)$ numerical fractional solver per frequency, multiplying
+runtime, while using a scalar $v_0$ rather than a full forward-variance curve can induce
+ATM mispricing under contango term structures (Section~\ref{sec:rough_heston}).
+
+% =============================================================================
 \section{Machine Learning and Physics-Informed Neural Networks}
+\label{sec:bg_ml_pinn}
+% =============================================================================
+
+\paragraph{Non-parametric regression.}
+Supervised machine learning bypasses parametric SDEs altogether, fitting $\hat{y}_i =
+f_\vartheta(\mathbf{x}_i)$ directly from contract terms and lagged market indicators
+$\mathbf{x}_i$ \citep{hutchinson1994}. To stay invariant to drifting index levels $S_t$,
+models predict normalised prices $V/S_t$, BSM residuals, or implied volatilities
+$\hat{\sigma}$ passed through \eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put}. Decoding
+$\hat{\sigma}$ through BSM guarantees exact put--call parity and acts as a natural nonlinear
+shock absorber in deep ITM and OTM wings (where $\mathcal{V} \to 0$ damps volatility errors
+toward $\$0$), while weighting volatility losses by $\mathcal{V}_i^2$ aligns training with
+dollar RMSE \citep{christoffersen2004}.
+
+\paragraph{Tree ensembles: Random Forests and HistGBM.}
+Decision-tree ensembles partition feature space into axis-aligned boxes with constant leaf
+predictions via two complementary strategies:
+\begin{equation}
+    \hat{f}_{\text{RF}}(\mathbf{x}) = \frac{1}{M}\sum_{m=1}^M h_m(\mathbf{x}),
+    \qquad
+    f_m^{\text{GBM}}(\mathbf{x}) = f_{m-1}^{\text{GBM}}(\mathbf{x}) + \eta\, h_m(\mathbf{x}).
+    \label{eq:bg_tree_ensembles}
+\end{equation}
+\emph{Random Forests} (RF) average $M$ deep trees trained independently on bootstrap
+samples and random feature subsets to cut variance. \emph{Gradient Boosted Trees} fit
+shallow trees $h_m$ sequentially to negative loss gradients with learning rate $\eta$ to
+remove localized smile bias; \emph{histogram-based} boosting (\texttt{HistGBM}) bins
+continuous features into $256$ quantiles, cutting split-finding cost from
+$\mathcal{O}(n \log n)$ to $\mathcal{O}(n)$ and smoothing quote noise. Trees need no
+feature scaling and excel on tabular skews, but every tree ensemble is a piecewise-constant
+step function: it cannot extrapolate outside historical training ranges, and its spatial
+derivatives are zero almost everywhere with jumps at split thresholds, producing unusable
+Greeks.
+
+\paragraph{Neural architectures: MLP, LSTM, and GAN.}
+\emph{Multi-Layer Perceptrons} (MLPs) compose affine layers with smooth activations,
+$\mathbf{z}^{(\ell)} = \sigma_{\text{act}}\bigl(\mathbf{W}^{(\ell)}\mathbf{z}^{(\ell-1)} +
+\mathbf{b}^{(\ell)}\bigr)$, yielding smooth universal approximators over standardized
+inputs \citep{hutchinson1994}. A \emph{Long Short-Term Memory} (LSTM) model prepends gated
+recurrent cells over trailing market-volatility, return, and rate sequences to encode
+path-dependent regime memory $\mathbf{h}_t$ alongside contract features. A conditional
+\emph{Generative Adversarial Network} (GAN; Generator--Assessor) trains a generator
+$G_\vartheta(\mathbf{x}, \mathbf{z})$ against an assessor $D_\psi(\mathbf{x}, y)$
+distinguishing real from generated $(\mathbf{x}, y)$ pairs; combining weighted MSE with a
+small binary-cross-entropy adversarial penalty regularises surface shape, while setting
+$\mathbf{z} = \mathbf{0}$ at inference gives deterministic prices. Neural models offer
+sub-second batched inference and continuous derivatives, but are data-hungry and wholly
+unaware of no-arbitrage PDEs, risking overfitting on thin option chains or few historical
+dates.
+
+\paragraph{Physics-Informed Neural Networks (PINNs).}
+\citet{raissi2019} constrained neural networks with physical laws by differentiating
+$u_\vartheta$ exactly via automatic differentiation (\texttt{autograd}) and penalising PDE
+residuals across $N_c$ random synthetic \emph{collocation points}, a framework adapted to
+Heston option pricing by \citet{hainaut2024}:
+\begin{equation}
+    \mathcal{L}(\vartheta)
+    = \lambda_{\text{data}}\mathcal{L}_{\text{data}}(\vartheta)
+      + \lambda_{\text{pde}}\,\frac{1}{N_c}\sum_{j=1}^{N_c}
+        \bigl\lvert \mathcal{R}[u_\vartheta](\mathbf{z}_j) \bigr\rvert^2
+      + \lambda_{\text{payoff}}\mathcal{L}_{\text{payoff}}(\vartheta)
+      + \lambda_{\text{bc}}\mathcal{L}_{\text{bc}}(\vartheta).
+    \label{eq:bg_pinn_loss}
+\end{equation}
+Setting $\lambda_{\text{data}} = 0$ produces a \emph{pure-physics} mesh-free PDE solver
+requiring zero market quotes---side-stepping the curse of dimensionality that restricts
+classical finite-difference grids when parameter inputs such as $(v_0, \kappa, \theta, \xi,
+\rho)$ vary simultaneously---whereas $\lambda_{\text{data}} > 0$ yields a \emph{hybrid}
+pricer combining historical quotes with a global PDE guardrail across unquoted strike--expiry
+gaps. Smooth $C^\infty$ activations such as $\operatorname{SiLU}(z) = z / (1 + e^{-z})$ are
+mandatory, because piecewise-linear $\operatorname{ReLU}$ satisfies
+$\operatorname{ReLU}''(z) \equiv 0$ and annihilates second-order diffusion terms
+($\partial_{SS}, \partial_{vv}, \partial_{Sv}$) in \eqref{eq:bg_bsm_pde} and
+\eqref{eq:bg_heston_pde}. PINNs yield instant smooth \texttt{autograd} Greeks and physically
+consistent extrapolation into unseen volatility regimes, traded off against expensive
+higher-order gradient training and slight broadening of sharp short-dated ATM Gamma peaks in
+high dimensions.
+
+% =============================================================================
 \section{Summary of Prior Empirical Comparisons}
+\label{sec:bg_prior_comparisons}
+% =============================================================================
+
+Early empirical work by \citet{hutchinson1994} established that feedforward networks could
+recover BSM option surfaces and delta hedges non-parametrically. \citet{christoffersen2004}
+subsequently proved that mismatching training and evaluation objectives distorts model
+comparisons: unweighted volatility losses overweight cheap wing quotes while dollar RMSE is
+dominated by high-vega ATM contracts. Recently, \citet{hainaut2024} validated Heston PINNs
+on synthetic parameter grids, leaving chronological market comparisons against boosted
+trees and matched-input PDE ablations open.
+
+Closer to our empirical scope, \citet{milyushkov2025} benchmarks MLP, Random Forest, and
+CatBoost against BSM and Heston across synthetic distortions and $1{,}087$ Apple Inc.\
+(\texttt{AAPL}) call options from Yahoo Finance (anchored to January~2025), reporting large
+ML gains. However, three methodological weaknesses limit those findings:
+\begin{enumerate}
+    \item \textbf{Same-day cross-sectional leakage:} Randomly splitting a single-day
+    $1{,}087$-option chain into train and test sets lets ML models interpolate across
+    adjacent strikes recorded at the \emph{exact same close}, leaking contemporaneous
+    volatility-surface state unavailable out-of-sample.
+    \item \textbf{Unfiltered American dividends:} \texttt{AAPL} calls are American options
+    on a dividend-paying stock, yet European benchmarks are evaluated without excluding
+    contracts crossing ex-dividend dates.
+    \item \textbf{No walk-forward regime, sector, or PINN evaluation:} A single-date,
+    single-stock snapshot cannot test volatility regime shifts, cross-sector generalisation,
+    or whether hybrid PINNs curb neural overfitting.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\caption{Structural comparison of the option-pricing model families studied in this
+dissertation.}
+\label{tab:bg_model_families}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Model family & Models evaluated & No-arbitrage physics & Greeks smoothness & Primary failure mode \\
+\midrule
+Classical PDE / SDE
+    & BSM, Heston, Rough Heston
+    & Exact by construction
+    & Exact / FFT grid\textsuperscript{a}
+    & Flat $\sigma$ (BSM); rigid wings \& $\tau \to 0$ skew (Heston) \\
+Pure ML (trees)
+    & Random Forest, HistGBM
+    & None (unless BSM-IV)
+    & Step function ($0$ / jumps)
+    & Cannot extrapolate unseen regimes; unusable Greeks \\
+Pure ML (neural)
+    & MLP, LSTM, GAN
+    & None (unless BSM-IV)
+    & Smooth ($C^\infty$ with SiLU)
+    & Data-hungry; overfits thin chains or sparse wings \\
+Physics-informed
+    & Pure-Physics \& Hybrid PINN
+    & Soft PDE + BC loss
+    & Smooth (\texttt{autograd})
+    & Costly higher-order training; broadens sharp 9D $\Gamma$ \\
+\bottomrule
+\multicolumn{5}{@{}l@{}}{\scriptsize \textsuperscript{a}Heston Gil-Pelaez quadrature yields smooth finite-difference Greeks, whereas single-grid Carr--Madan FFT interpolation introduces discrete $\Gamma$ spikes.}
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:bg_model_families} summarises why no single paradigm dominates everywhere.
+Chapter~\ref{ch:methodology} therefore constructs a leak-free walk-forward benchmark to
+measure where each family excels and to motivate adaptive regime selection.
