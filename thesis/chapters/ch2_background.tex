@@ -1,8 +1,8 @@
 \chapter{Financial and Mathematical Background}
 \label{ch:background}
 
-Pricing an option requires mapping today's observable market state onto the risk-neutral
-expected value of an uncertain future payoff. Three modelling paradigms address this task:
+\hl{Pricing an option requires mapping today's observable market state onto the risk-neutral
+expected value of an uncertain future payoff.} Three modelling paradigms address this task:
 parametric continuous-time stochastic processes, non-parametric machine learning
 regressors, and physics-informed neural networks (PINNs) that embed no-arbitrage
 differential equations into gradient-based learning. This chapter develops the financial
@@ -16,9 +16,9 @@ Chapters~\ref{ch:classical}--\ref{ch:pinn}.
 % =============================================================================
 
 \paragraph{Option contracts and exercise styles.}
-Symmetric forward contracts lock in a future price but expose holders equally to downside
+\hl{Symmetric forward contracts lock in a future price but expose holders equally to downside
 losses and upside gains. Options break this symmetry by separating the \emph{right} to
-trade from the \emph{obligation} \citep{hull2021}. A call grants the right to buy an asset
+trade from the \emph{obligation}} \citep{hull2021}. A call grants the right to buy an asset
 at strike price $K$ on or before expiry $T$; a put grants the right to sell at $K$. Suppose
 the S\&P~500 trades at $S_0 = \$4{,}500$ and an investor buys a three-month call at
 $K = \$4{,}600$ for $\$110$. If the index finishes at $S_T = \$4{,}800$, exercise yields
@@ -44,19 +44,19 @@ in-the-money (ITM), and calls with $K > S_t$ (puts with $K < S_t$) are out-of-th
 \emph{European} options (such as S\&P~500 index contracts, \texttt{SPX}) allow exercise
 only at $T$, whereas \emph{American} options (single stocks and SPDR Sector ETFs) allow
 exercise at any $t \le T$, creating a free-boundary stopping problem \citep{hull2021}.
-Crucially, when an asset pays no dividends before expiry ($q = 0$), exercising an American
-call early is never optimal: early exercise yields $S_t - K$, sacrificing both interest on
+When an asset pays no dividends before expiry ($q = 0$), exercising an American
+call early is never optimal: \hl{early exercise yields $S_t - K$, sacrificing both interest on
 cash $K$ and downside insurance if $S_T < K$. Indeed, no-arbitrage requires
 $C_t \ge S_t - K e^{-r\tau} > S_t - K$ for $r, \tau > 0$, so $C_t^{\text{Am}} =
 C_t^{\text{Eur}}$ on dividend-free intervals---justifying our European treatment of
-dividend-filtered ETF calls in Chapter~\ref{ch:methodology}.
+dividend-filtered ETF calls in Chapter~\ref{ch:methodology}.}
 
 \paragraph{No-arbitrage and put--call parity.}
-No-arbitrage dictates that two portfolios with identical payoffs in every state at $T$ must
+\hl{No-arbitrage dictates that two portfolios with identical payoffs in every state at $T$ must
 have equal value at $t < T$ \citep{hull2021}. Portfolio~A (one European call $C_t$ plus
 cash $K e^{-r\tau}$) and Portfolio~B (one European put $P_t$ plus $e^{-q\tau}$ asset units
 with reinvested dividends) both pay $\max(S_T, K)$ at $T$, enforcing \emph{put--call
-parity}:
+parity}:}
 \begin{equation}
     C_t - P_t = S_t e^{-q\tau} - K e^{-r\tau} = e^{-r\tau}(F - K).
     \label{eq:bg_put_call_parity}
@@ -65,7 +65,7 @@ Any price gap lets a trader buy the cheaper bundle, short the dearer one, and lo
 riskless profit. Equation~\eqref{eq:bg_put_call_parity} therefore converts any European
 call pricer directly into an arbitrage-consistent put pricer.
 
-\paragraph{Stylized facts of asset returns.}
+\paragraph{\hl{Stylized facts of asset returns.}}
 Valuing $V(S_t, t)$ requires modelling log-returns $r_t = \ln(S_t / S_{t-\Delta t})$.
 Real markets systematically violate independent Gaussian returns across three empirical
 \emph{stylized facts} \citep{cont2001, farhadi2003}:
@@ -89,8 +89,8 @@ Real markets systematically violate independent Gaussian returns across three em
 
 \paragraph{Core idea: dynamic delta hedging.}
 Option pricing once appeared to depend on investors' unobservable expected asset drift
-$\mu$. \citet{blackscholes1973} showed that continuous \emph{delta hedging} eliminates
-first-order spot risk over $\dd t$ \citep{hull2021}. If a dealer sells $100$ calls that
+$\mu$. \citet{blackscholes1973} \hl{showed that continuous \emph{delta hedging} eliminates
+first-order spot risk over $\dd t$ \citep{hull2021}.} If a dealer sells $100$ calls that
 gain $\$0.50$ per $\$1$ stock rise ($\Delta = 0.50$), holding $50$ shares neutralises small
 price moves: a $\$2$ stock dip loses $\$100$ on shares while gaining $\approx \$100$ on the
 short calls. Because the hedged portfolio is locally riskless, no-arbitrage forces it to
