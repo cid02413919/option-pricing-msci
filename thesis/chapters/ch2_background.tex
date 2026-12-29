@@ -207,12 +207,12 @@ density functions, and
     d_2 = d_1 - \sigma\sqrt{\tau}.
     \label{eq:bg_d1_d2}
 \end{equation}
-Differentiating \eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put} gives exact hedging
+\hl{Differentiating \eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put} gives exact hedging
 sensitivities (\emph{Greeks}): \emph{Delta} ($\Delta_C = e^{-q\tau}\Phi(d_1)$, $\Delta_P =
 -e^{-q\tau}\Phi(-d_1)$), curvature \emph{Gamma} ($\Gamma = \partial^2 V_{\text{BS}}/\partial
 S_t^2 = e^{-q\tau}\phi(d_1)/(S_t\sigma\sqrt{\tau})$), and volatility sensitivity \emph{Vega}
 ($\mathcal{V} = \partial V_{\text{BS}}/\partial\sigma = S_t e^{-q\tau}\phi(d_1)\sqrt{\tau}$),
-which peaks near $S_t \approx F$ and decays toward zero deep in or out of the money.
+which peaks near $S_t \approx F$ and decays toward zero deep in or out of the money.}
 
 \paragraph{Strengths, failure mode, and implied volatility smiles.}
 BSM is instant, transparent, and arbitrage-free, but constant $\sigma$ implies Gaussian
@@ -254,9 +254,9 @@ rouah2013}:
     \qquad \EE^{\QQ}\!\bigl[\dd W_t^{(1)}\dd W_t^{(2)}\bigr] = \rho\dd t,
     \label{eq:bg_heston_sde_v}
 \end{align}
-from initial variance $v_0 > 0$ ($\xi$ is denoted \texttt{sigma\_v} in code). The
+from initial variance $v_0 > 0$ ($\xi$ is denoted \texttt{sigma\_v} in code). \hl{The
 $\sqrt{v_t}$ factor damps noise near zero so variance stays non-negative, remaining strictly
-positive when the \emph{Feller condition} $2\kappa\theta \ge \xi^2$ holds. Because there are
+positive when the \emph{Feller condition} $2\kappa\theta \ge \xi^2$ holds.} Because there are
 now two noise sources ($\dd W_t^{(1)}, \dd W_t^{(2)}$) and $v_t$ is not directly traded,
 forming a riskless portfolio requires hedging with both the underlying asset and a second
 option contract \citep{rouah2013}. Expanding $\dd V(S_t, v_t, t)$ via two-variable It\^o's
@@ -343,9 +343,9 @@ $H > 0.5$, steps persist in smooth trends; when $H < 0.5$, consecutive steps ten
 each other, creating jagged, rapidly fluctuating paths. Real equity indices exhibit
 $H \approx 0.1$ \citep{gatheral2018}. Over a short horizon $\Delta = 0.01$~years
 ($\approx 3.6$~days), a Brownian path moves like $(0.01)^{0.5} = 0.10$, whereas a rough path
-moves like $(0.01)^{0.1} \approx 0.63$---six times larger---naturally producing the steep
+moves like $(0.01)^{0.1} \approx 0.63$---six times larger---\hl{naturally producing the steep
 $\tau^{H - 1/2} \approx \tau^{-0.4}$ short-dated skew seen in S\&P~500 options without
-adding jumps.
+adding jumps.}
 
 \paragraph{From Heston to Rough Heston.}
 Writing Heston's SDE \eqref{eq:bg_heston_sde_v} in integral form gives every past shock at
@@ -392,12 +392,12 @@ long-dated market volatilities differ sharply (Section~\ref{sec:rough_heston}).
 Rather than assuming an equation for stock movements, machine learning learns a pricing map
 $\hat{y}_i = f_\vartheta(\mathbf{x}_i)$ directly from historical market data
 \citep{hutchinson1994}, using contract features (moneyness, $\tau$, rates) and lagged
-volatility indicators $\mathbf{x}_i$. To stay independent of the overall index level $S_t$,
+volatility indicators $\mathbf{x}_i$. \hl{To stay independent of the overall index level $S_t$,}
 models predict one of three targets: (i)~normalised price $V/S_t$; (ii)~a residual
 correction added to a BSM baseline; or (iii)~implied volatility $\hat{\sigma}$, plugged into
-\eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put} to obtain a dollar price (which guarantees
+\eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put} to obtain a dollar price \hl{(which guarantees
 put--call parity and damps errors in low-vega wings, using $\mathcal{V}_i^2$ sample weights
-to align training with dollar RMSE \citep{christoffersen2004}).
+to align training with dollar RMSE} \citep{christoffersen2004}).
 
 \paragraph{Tree ensembles: Random Forests and Gradient Boosted Trees.}
 A decision tree splits feature space using simple yes/no thresholds (e.g.\ $K/S_t < 0.95$)
@@ -417,8 +417,8 @@ boosting (\texttt{HistGBM}) groups continuous inputs into $256$ bins first, spee
 split searches dramatically on large option chains. Trees need no feature scaling and fit
 tabular skews accurately, but because leaf outputs are constant, $\hat{f}(\mathbf{x})$ is a
 staircase step function: it cannot extrapolate into unseen volatility levels, and its
-derivatives are zero on flat steps with sudden jumps at split edges, making raw tree Greeks
-useless for hedging.
+derivatives are zero on flat steps with sudden jumps at split edges, \hl{making raw tree Greeks
+useless for hedging.}
 
 \paragraph{Neural networks: MLP, LSTM, and GAN.}
 Neural networks replace flat steps with smooth functions. A \emph{Multi-Layer Perceptron}
@@ -429,8 +429,8 @@ nonlinear activation functions, $\mathbf{z}^{(\ell)} = \sigma_{\text{act}}\bigl(
 recent trading days (past volatility, returns, and rates) so the network tracks volatility
 clustering over time. A conditional \emph{GAN} pits a \emph{generator} network predicting
 option values against an \emph{assessor} (discriminator) trained to tell real market pairs
-apart from generated ones, regularising surface realism before setting noise to zero at test
-time for fast deterministic pricing. Neural models offer sub-second batched inference and
+apart from generated ones, \hl{regularising surface realism before setting noise to zero at test
+time for fast deterministic pricing.} Neural models offer sub-second batched inference and
 smooth derivatives, but are data-hungry black boxes with no built-in knowledge of
 no-arbitrage, risking severe overfitting on thin option chains.
 
@@ -438,8 +438,8 @@ no-arbitrage, risking severe overfitting on thin option chains.
 \citet{raissi2019} embedded physical differential equations directly into neural network
 training, an approach adapted to the Heston PDE by \citet{hainaut2024}. Using exact
 automatic differentiation (\texttt{autograd}), the network's derivatives ($\partial_t
-u_\vartheta, \partial_S u_\vartheta, \partial_{SS} u_\vartheta, \dots$) are evaluated at
-$N_c$ random synthetic \emph{collocation points} across the domain and penalised whenever
+u_\vartheta, \partial_S u_\vartheta, \partial_{SS} u_\vartheta, \dots$) \hl{are evaluated at
+$N_c$ random synthetic \emph{collocation points} across the domain} and penalised whenever
 the PDE residual $\mathcal{R}[u_\vartheta]$ (the left-hand side of \eqref{eq:bg_bsm_pde} or
 \eqref{eq:bg_heston_pde}) departs from zero:
 \begin{equation}
