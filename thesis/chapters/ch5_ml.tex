@@ -4,9 +4,17 @@
 \todo{5--6 pages: Random Forest (tuning + moneyness ablation), HistGBM (3-target comparison with step-function analysis), Standard MLP, LSTM, and GAN, plus Milyushkov (2025) AAPL reproduction and leak-free control.}
 
 \section{Feature Engineering and Target Formulations}
+\begin{itemize}
+    \item \todo{Moved from Ch.~2 --- explain scale invariance clearly with the 2023 SPX drift example: SPX rose from $\sim\$3{,}800$ (Jan 2023) to $\sim\$4{,}750$ (Dec 2023), so an economically identical $2\%$-of-spot ATM call shifted from $\$76$ to $\$95$; trees trained on raw dollar prices cannot extrapolate to higher index levels, whereas predicting $V/S_t = 0.02$ (then multiplying by today's $S_t$) stays invariant to index level.}
+    \item \todo{Moved from Ch.~2 --- compare the three scale-free targets (\texttt{price\_over\_S} $V/S_t$, BSM \texttt{residual} $(V - V_{\text{BS}})/S_t$, and implied volatility $\hat{\sigma}$ decoded through BSM), explaining why decoding $\hat{\sigma}$ through BSM guarantees put--call parity and acts as a natural ``shock absorber'' in deep ITM/OTM wings (where $\mathcal{V}_i \to 0$ damps step-function volatility errors toward $\$0$), paired with clipped $\mathcal{V}_i^2$ training weights.}
+\end{itemize}
+
 \section{Random Forest Baseline and Feature Ablation}
 \section{Gradient Boosted Trees}
 \section{Neural Network Architectures: MLP, LSTM, and GAN}
+\begin{itemize}
+    \item \todo{Moved from Ch.~2 --- detail our specific matched $128\text{--}128\text{--}64$ \texttt{SiLU} PyTorch implementations (\texttt{neural\_nets.py}): MLP baseline, 5-date market-sequence LSTM encoder + MLP head, and conditional Generator--Assessor GAN (explaining how latent Gaussian noise $\mathbf{z} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$ + $0.01\,\text{BCE}$ assessor loss regularises surface shape during training, while setting $\mathbf{z} = \mathbf{0}$ at test time produces fast, repeatable deterministic option prices).}
+\end{itemize}
 \section{Unified Accuracy, Runtime, and Regime Benchmark on SPX (2023)}
 \label{sec:ml_unified_benchmark}
 

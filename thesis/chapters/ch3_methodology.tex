@@ -5,6 +5,13 @@
 
 \section{Data Sources and Preprocessing}
 \section{Handling Dividends and Exercise Styles}
+\begin{itemize}
+    \item \todo{Moved from Ch.~2 --- contrast S\&P~500 index dividends (hundreds of constituent firms paying across the year, closely matching a continuous dividend yield $q$ from \texttt{optionm.idxdvd}) against single stocks and the 11 SPDR Sector ETFs (American options with four discrete quarterly ex-dividend dates), explaining our dividend-free contract filter ($q = 0$) using Equation~\eqref{eq:bg_put_call_parity} / Section~\ref{sec:bg_options_stylized}.}
+\end{itemize}
 \section{Loss Functions and Evaluation Metrics}
+\begin{itemize}
+    \item \todo{Explain RMSE (\$), MdAE (\$), and MAPE (\%), and why dollar RMSE is the primary benchmark alongside basis points of spot ($10{,}000 \times \text{RMSE}/\bar{S}$) for cross-sector comparison.}
+    \item \todo{Moved from Ch.~2 --- explain loss-function alignment \citep{christoffersen2004} via first-order BSM Taylor expansion: a small volatility error $\hat{\sigma}_i - \sigma_i$ produces dollar error $\hat{V}_i - V_i \approx \mathcal{V}_i(\hat{\sigma}_i - \sigma_i)$, so $(\hat{V}_i - V_i)^2 \approx \mathcal{V}_i^2(\hat{\sigma}_i - \sigma_i)^2$. Unweighted IV MSE wastes capacity on $\$0.20$ deep-wing options ($\mathcal{V}_i \approx 0$) while neglecting high-vega ATM options; weighting training rows by clipped $\mathcal{V}_i^2$ aligns volatility-space training directly with dollar RMSE.}
+\end{itemize}
 \section{Validation Strategy and Leakage Prevention}
 \section{Why Heston Over SABR}

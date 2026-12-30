@@ -1,0 +1,110 @@
+\chapter{Fourier Pricing Formulas for Heston and Rough Heston}
+\label{app:fourier}
+
+This appendix records the exact closed-form and fractional characteristic-function formulas
+implemented in \texttt{source/classical\_models/Heston/heston.py} and
+\texttt{rough\_heston.py}, complementing the conceptual overview in
+Sections~\ref{sec:bg_heston}--\ref{sec:bg_rough_heston} and Chapter~\ref{ch:classical}.
+
+% =============================================================================
+\section{Standard Heston Characteristic Function and Inversion}
+\label{sec:app_heston_cf}
+% =============================================================================
+
+\paragraph{The ``little Heston trap'' characteristic function.}
+Under the Heston SDEs \eqref{eq:bg_heston_sde_s}--\eqref{eq:bg_heston_sde_v}, substituting
+the exponential-affine trial solution into the log-price form of the Heston PDE
+\eqref{eq:bg_heston_pde} reduces the partial differential equation to two integrable Riccati
+ordinary differential equations in $\tau = T - t$ \citep{heston1993, rouah2013}. In Heston's
+original 1993 algebra, the logarithmic term in the solution was written using growing
+exponentials $e^{+d\tau}$; as maturity $\tau$ or Fourier frequency $u$ grows, the complex
+argument spirals across the negative real axis, where a computer's principal complex
+logarithm jumps discontinuously by $2\pi i$. Rearranging the Riccati root ratio into the
+\citet{albrecher2007} ``little-trap'' form writes all exponentials as decaying $e^{-d\tau}$
+terms, keeping $\lvert g e^{-d\tau} \rvert < 1$ so the logarithm argument never crosses the
+branch cut:
+\begin{equation}
+    \phi(u; \tau)
+    = \EE^{\QQ}\!\bigl[\exp(i u \ln S_T) \;\big|\; S_t, v_t = v_0\bigr]
+    = \exp\!\bigl(i u [\ln S_t + (r - q)\tau] + C(u, \tau) + D(u, \tau) v_0\bigr),
+    \label{eq:app_heston_cf}
+\end{equation}
+where $\beta(u) = \kappa - i\rho\xi u$, $d(u) = \sqrt{\beta(u)^2 + \xi^2(i u + u^2)}$,
+$g(u) = \bigl(\beta(u) - d(u)\bigr)/\bigl(\beta(u) + d(u)\bigr)$, and
+\begin{equation}
+    C(u, \tau) = \frac{\kappa\theta}{\xi^2}\!\left[
+        (\beta - d)\tau - 2\ln\!\left(\frac{1 - g e^{-d\tau}}{1 - g}\right)
+    \right],
+    \qquad
+    D(u, \tau) = \frac{\beta - d}{\xi^2}\!\left(\frac{1 - e^{-d\tau}}{1 - g e^{-d\tau}}\right).
+    \label{eq:app_heston_little_trap}
+\end{equation}
+
+\paragraph{Single-strike quadrature vs.\ damped Carr--Madan FFT.}
+Two numerical Fourier inversions recover European call prices $C_t$ from
+\eqref{eq:app_heston_cf} (with puts following from put--call parity
+\eqref{eq:bg_put_call_parity}):
+\begin{enumerate}
+    \item \textbf{Direct Gil-Pelaez quadrature:} Mirroring the Black--Scholes call structure
+    \eqref{eq:bg_bsm_call}, $C_t = S_t e^{-q\tau} P_1 - K e^{-r\tau} P_2$, where the
+    stock-numeraire and risk-neutral exercise probabilities are evaluated one strike at a
+    time via adaptive numerical integration (\texttt{scipy.integrate.quad}):
+    \begin{equation}
+        P_2 = \frac{1}{2} + \frac{1}{\pi}\int_0^\infty
+              \operatorname{Re}\!\left[\frac{e^{-i u \ln K}\,\phi(u; \tau)}{i u}\right]\dd u,
+        \qquad
+        P_1 = \frac{1}{2} + \frac{1}{\pi}\int_0^\infty
+              \operatorname{Re}\!\left[\frac{e^{-i u \ln K}\,\phi(u - i; \tau)}{i u\, F}\right]\dd u,
+        \label{eq:app_heston_p1p2}
+    \end{equation}
+    with forward price $F = S_t e^{(r-q)\tau} = \phi(-i; \tau)$.
+    \item \textbf{Damped Carr--Madan Fast Fourier Transform (FFT):} Because $C_t(k)$ as a
+    function of log-strike $k = \ln K$ approaches $S_t e^{-q\tau}$ rather than $0$ as
+    $k \to -\infty$, its ordinary Fourier transform diverges. Multiplying by an exponential
+    damping factor $e^{\alpha k}$ ($\alpha = 1.5$ in our code) makes $e^{\alpha k} C_t(k)$
+    integrable and yields an analytical Fourier transform \citep{rouah2013}:
+    \begin{equation}
+        \psi(\nu)
+        = \int_{-\infty}^{\infty} e^{i\nu k}\,e^{\alpha k} C_t(k)\dd k
+        = \frac{e^{-r\tau}\,\phi\bigl(\nu - i(\alpha + 1); \tau\bigr)}
+               {\alpha^2 + \alpha - \nu^2 + i(2\alpha + 1)\nu}.
+        \label{eq:app_carr_madan_psi}
+    \end{equation}
+    Applying a single Simpson-weighted FFT of length $N = 4{,}096$ (frequency spacing
+    $\eta = 0.25$) inverts \eqref{eq:app_carr_madan_psi} across an entire log-strike grid
+    simultaneously in $\mathcal{O}(N \log N)$ operations, essential for fast daily
+    calibration.
+\end{enumerate}
+
+% =============================================================================
+\section{Rough Heston Fractional Riccati Formulation}
+\label{sec:app_rough_cf}
+% =============================================================================
+
+Under the Rough Heston power-law memory process \eqref{eq:bg_rough_volterra} with Hurst
+exponent $H \in (0, 0.5)$ and fractional order $\alpha = H + \tfrac{1}{2} \in
+(\tfrac{1}{2}, 1)$, \citet{eleuch2019} proved that the log-spot characteristic function
+retains an exponential form:
+\begin{equation}
+    \phi_{\text{RH}}(u; \tau)
+    = \exp\!\left(
+        i u [\ln S_t + (r - q)\tau]
+        + \kappa\theta \int_0^\tau h(u, s)\dd s
+        + v_0\,\frac{1}{\Gamma(1 - \alpha)}\int_0^\tau (\tau - s)^{-\alpha} h(u, s)\dd s
+    \right),
+    \label{eq:app_rough_cf}
+\end{equation}
+where $h(u, t)$ satisfies the nonlinear fractional Volterra integral equation
+\begin{equation}
+    h(u, t) = \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1} F\bigl(u, h(u, s)\bigr)\dd s,
+    \qquad h(u, 0) = 0,
+    \label{eq:app_fractional_riccati}
+\end{equation}
+with the exact same quadratic Riccati polynomial $F(u, h) = \tfrac{1}{2}(-u^2 - i u) +
+(i\rho\xi u - \kappa)h + \tfrac{1}{2}\xi^2 h^2$ as standard Heston. Setting $H = 0.5$
+($\alpha = 1$) turns \eqref{eq:app_fractional_riccati} back into standard Heston's ordinary
+differential equation $\partial_t h = F(u, h)$ with closed-form solution $D(u, \tau)$ in
+\eqref{eq:app_heston_little_trap}. For $H < 0.5$, memory of past times $s < t$ prevents a
+closed-form solution, requiring a time-stepping fractional Adams--Moulton solver across
+$\mathcal{O}(N_{\text{steps}}^2)$ history sums per frequency before passing
+$\phi_{\text{RH}}(u; \tau)$ into the Carr--Madan FFT \eqref{eq:app_carr_madan_psi}.

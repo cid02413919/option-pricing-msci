@@ -4,7 +4,14 @@
 \todo{5--6 pages: BSM dividend correction, historical/GJR-GARCH/VIX/lagged-IV volatility inputs, Heston calibration and Feller penalty, SPX 2023 results across maturity/moneyness/price/time, 11 sector ETFs, and Rough Heston short-dated skew check.}
 
 \section{Black--Scholes--Merton and Volatility Estimators}
+\begin{itemize}
+    \item \todo{Moved from Ch.~2 --- include exact closed-form BSM Greeks formulas here if referenced: $\Delta_C = e^{-q\tau}\Phi(d_1)$, $\Delta_P = -e^{-q\tau}\Phi(-d_1)$, $\Gamma = e^{-q\tau}\phi(d_1)/(S_t\sigma\sqrt{\tau})$, and $\mathcal{V} = S_t e^{-q\tau}\phi(d_1)\sqrt{\tau}$.}
+\end{itemize}
+
 \section{Heston Calibration and Pricing Results}
+\begin{itemize}
+    \item \todo{Moved from Ch.~2 --- walk chronologically through the Python Heston calibration algorithm (\texttt{heston.py}, cross-referencing Appendix~\ref{app:fourier}): (1)~load \& filter previous trading day's liquid chain ($K/S \in [0.8, 1.2]$, $7\text{--}365$\,d); (2)~market-informed initial guess ($v_0, \theta$ from short/long ATM IV, $\kappa$ from term slope, $\rho$ from put--call skew); (3)~nonlinear least-squares (\texttt{scipy.optimize.least\_squares}) with $1/\text{mid}$ relative weights and soft Feller penalty $5\min(2\kappa\theta - \xi^2, 0)$ when steep market skews push $\xi^2 > 2\kappa\theta$; (4)~Carr--Madan FFT whole-grid pricing vs.\ Gil-Pelaez quadrature (noting why linear interpolation across discrete FFT strike knots causes finite-difference $\Gamma$ spikes).}
+\end{itemize}
 \section{Lagged Implied Volatility and Its Circularity Limitation}
 \section{Sector ETF Comparison}
 \section{Rough Heston on Short-Dated Options}

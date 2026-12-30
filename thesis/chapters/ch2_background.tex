@@ -1,130 +1,101 @@
 \chapter{Financial and Mathematical Background}
 \label{ch:background}
 
-An option pays an uncertain future amount that depends on where an underlying asset price
-finishes. The central problem of option pricing is finding what that contract is fairly worth
-today using only currently observable market data. Three main approaches address this problem:
-(i)~\emph{classical models}, which assume a mathematical law for how prices move and use
-riskless hedging to derive a pricing equation; (ii)~\emph{machine learning models}, which
-learn the pricing map directly from historical quotes; and (iii)~\emph{physics-informed
-neural networks} (PINNs), which train a neural network to fit data while obeying a classical
-pricing differential equation. This chapter builds each approach chronologically from first
-principles, setting up our experimental methodology in Chapter~\ref{ch:methodology} and
-empirical benchmarks in Chapters~\ref{ch:classical}--\ref{ch:pinn}.
+An option pays an uncertain future amount determined by where an underlying asset price
+finishes. Option pricing asks what that contract is fairly worth today using only currently
+observable market data. Three paradigms address this task: (i)~\emph{classical models},
+which assume a mathematical law for price movements and use riskless hedging to derive a
+pricing equation; (ii)~\emph{machine learning models}, which learn the pricing map directly
+from historical quotes; and (iii)~\emph{physics-informed neural networks} (PINNs), which
+train a neural network to fit data while obeying a classical pricing differential equation.
+This chapter builds each paradigm chronologically from first principles, setting up our
+methodology in Chapter~\ref{ch:methodology} and benchmarks in
+Chapters~\ref{ch:classical}--\ref{ch:pinn}.
 
 % =============================================================================
 \section{Options, No-Arbitrage, and Stylized Facts of Returns}
 \label{sec:bg_options_stylized}
 % =============================================================================
 
-\paragraph{What is an option?}
-A \emph{derivative} is a financial contract whose value depends on an underlying asset such
-as a stock or market index. An \emph{option} gives its buyer the \emph{right, but not the
-obligation}, to buy (a \emph{call}) or sell (a \emph{put}) the underlying asset at a fixed
-\emph{strike price} $K$ on or before an \emph{expiry date} $T$ \citep{hull2021}. Because the
-holder can walk away if market moves are unfavourable, the buyer pays the seller an upfront
-price called the option \emph{premium}. For example, an investor holding $100$ shares at
-$S_0 = \$50$ can insure against a drop by buying $100$ three-month puts at strike $K = \$48$
-for $\$1$ each ($\$100$ total). If the stock falls to $S_T = \$40$ at expiry, exercising
-sells the shares at $\$48$, capping the loss at $\$300$ instead of $\$1{,}000$; if the stock
-rises to $\$60$, the puts expire unused and the investor keeps a $\$900$ net profit. Calls
-work in reverse, giving upside exposure above $K$ while capping maximum loss at the premium.
+\paragraph{Option contracts and moneyness.}
+A \emph{derivative} is a contract whose value depends on an underlying asset such as a stock
+or index. An \emph{option} gives its buyer the \emph{right, but not the obligation}, to buy
+(a \emph{call}) or sell (a \emph{put}) the asset at a fixed \emph{strike price} $K$ on or
+before an \emph{expiry date} $T$, in exchange for an upfront \emph{premium} \citep{hull2021}.
+Suppose an investor holding $100$ shares at $S_0 = \$50$ buys $100$ three-month puts at
+$K = \$48$ for $\$1$ each ($\$100$ total). If the stock falls to $S_T = \$40$ at expiry,
+exercising sells the shares at $\$48$, capping the loss at $\$300$ instead of $\$1{,}000$;
+if the stock rises to $\$60$, the puts expire unused for a $\$900$ net gain. Calls work in
+reverse, capturing upside above $K$ while capping loss at the premium.
 
-At expiry, when remaining time to maturity $\tau = T - t$ hits zero, rational exercise fixes
-the terminal call and put payoffs:
+At expiry, when remaining time to maturity $\tau = T - t$ reaches zero, rational exercise
+fixes the terminal call and put payoffs to
 \begin{equation}
     V_C(S_T, T) = \max(S_T - K, 0),
     \qquad
     V_P(S_T, T) = \max(K - S_T, 0),
     \label{eq:bg_terminal_payoffs}
 \end{equation}
-where $S_t$ is the spot price at time $t$. Before expiry ($\tau > 0$), an option trades for
-its immediate exercise value (\emph{intrinsic value}) plus a non-negative \emph{time value}
-reflecting potential favourable moves before $T$. Where the strike sits relative to spot is
-called \emph{moneyness}, measured by $K/S_t$ (or $\ln(K/F)$ using the forward price $F$
-below). Contracts with $K \approx S_t$ are \emph{at-the-money} (ATM); contracts profitable
-to exercise immediately ($K < S_t$ for calls; $K > S_t$ for puts) are \emph{in-the-money}
-(ITM); and contracts with zero immediate payoff ($K > S_t$ for calls; $K < S_t$ for puts)
-are \emph{out-of-the-money} (OTM).
+where $S_t$ is the spot price at time $t$. Before expiry ($\tau > 0$), option value
+$V(S_t, t)$ equals immediate exercise value (\emph{intrinsic value}) plus non-negative
+\emph{time value}. Strike location relative to spot is called \emph{moneyness}, measured by
+$K/S_t$ (or $\ln(K/F)$ via the forward price $F$ below): contracts with $K \approx S_t$ are
+\emph{at-the-money} (ATM); contracts profitable to exercise now ($K < S_t$ for calls;
+$K > S_t$ for puts) are \emph{in-the-money} (ITM); and contracts with zero immediate payoff
+($K > S_t$ for calls; $K < S_t$ for puts) are \emph{out-of-the-money} (OTM).
 
-\paragraph{No-arbitrage and put--call parity.}
-Valuing options before expiry rests on two concepts: a \emph{risk-free interest rate} $r$
-(such as the yield on government bonds, so $\$1$ today grows deterministically to
-$\$e^{r\tau}$ at $T$, and having $\$K$ at $T$ requires depositing $\$K e^{-r\tau}$ today)
-and \emph{no-arbitrage}. \emph{Arbitrage} means locking in a guaranteed risk-free profit
-from a price discrepancy---such as buying an asset cheaply in one market and immediately
-selling an identical claim for more elsewhere \citep{hull2021}. In competitive markets such
-opportunities vanish quickly, enforcing a fundamental rule: \emph{two portfolios that pay
-the exact same amount at time $T$ in every market outcome must have the exact same price
-today at time $t < T$.}
+\paragraph{No-arbitrage, put--call parity, and exercise styles.}
+Valuation before expiry rests on a \emph{risk-free interest rate} $r$ (such as government
+bond yields, under which $\$K$ at time $T$ costs $\$K e^{-r\tau}$ in cash today) and
+\emph{no-arbitrage}. \emph{Arbitrage} means locking in a guaranteed risk-free profit from a
+price discrepancy, such as buying cheaply in one venue and selling an identical claim higher
+elsewhere \citep{hull2021}. Because traders compete away such gaps, \emph{two portfolios
+paying the exact same amount at $T$ in every outcome must have equal price today at $t < T$.}
 
-Suppose the underlying pays a continuous dividend yield $q$ (a good approximation for an
-index like the S\&P~500, whose hundreds of firms pay dividends throughout the year), so
-holding $e^{-q\tau}$ units today and reinvesting dividends grows to exactly $1$ unit worth
-$S_T$ at expiry. Compare two portfolios formed at time $t$ for European options sharing
-strike $K$ and expiry $T$:
-\begin{itemize}
-    \item \textbf{Portfolio~A:} one call option ($C_t$) plus $\$K e^{-r\tau}$ in risk-free
-    cash (growing to $\$K$ at $T$).
-    \item \textbf{Portfolio~B:} one put option ($P_t$) plus $e^{-q\tau}$ asset units
-    (costing $S_t e^{-q\tau}$ today and growing to $1$ unit worth $S_T$ at $T$).
-\end{itemize}
-At expiry $T$, if $S_T \ge K$, Portfolio~A spends its $\$K$ cash to exercise the call and
-holds one unit worth $S_T$, while Portfolio~B's put expires worthless alongside its unit
-worth $S_T$. If $S_T < K$, Portfolio~A's call expires worthless leaving $\$K$ cash, while
-Portfolio~B exercises its put to sell its unit for $\$K$ cash. Both portfolios pay
-$\max(S_T, K)$ in all cases, so their present values must be equal, giving \emph{put--call
-parity}:
+For an asset paying continuous dividend yield $q$, holding $e^{-q\tau}$ units today and
+reinvesting dividends grows to $1$ unit worth $S_T$ at $T$. Compare Portfolio~A (one
+European call $C_t$ plus $\$K e^{-r\tau}$ cash) against Portfolio~B (one European put $P_t$
+plus $e^{-q\tau}$ asset units) at expiry $T$: if $S_T \ge K$, Portfolio~A spends its $\$K$
+cash to exercise the call and owns one unit worth $S_T$, while Portfolio~B's put expires
+worthless alongside its unit worth $S_T$; if $S_T < K$, Portfolio~A's call expires leaving
+$\$K$ cash, while Portfolio~B exercises its put to sell its unit for $\$K$. Both always pay
+$\max(S_T, K)$, enforcing \emph{put--call parity}:
 \begin{equation}
     C_t + K e^{-r\tau} = P_t + S_t e^{-q\tau}
     \quad \Longleftrightarrow \quad
     C_t - P_t = S_t e^{-q\tau} - K e^{-r\tau} = e^{-r\tau}(F - K),
     \label{eq:bg_put_call_parity}
 \end{equation}
-where $F = S_t e^{(r-q)\tau}$ is the forward price. Equation~\eqref{eq:bg_put_call_parity}
-determines put prices directly from call prices without a separate calculation.
+where $F = S_t e^{(r-q)\tau}$ is the forward price. Any call pricer thus fixes put prices
+automatically.
 
-\paragraph{European versus American exercise.}
-\emph{European} options (such as S\&P~500 index options, \texttt{SPX}) can only be exercised
-at expiry $T$. \emph{American} options (single stocks and SPDR Sector ETFs) can be exercised
-at any time $t \le T$, which is normally much harder to price because early exercise must be
-checked along every possible price path \citep{hull2021}. However, when an asset pays
-\emph{no dividends} before expiry ($q = 0$), put--call parity \eqref{eq:bg_put_call_parity}
-with $P_t \ge 0$ and $e^{-r\tau} < 1$ (for $r, \tau > 0$) immediately implies
-\begin{equation}
-    C_t^{\text{Am}} \ge C_t^{\text{Eur}} = P_t + S_t - K e^{-r\tau} \ge S_t - K e^{-r\tau} > S_t - K.
-    \label{eq:bg_no_early_exercise}
-\end{equation}
-A live call is always worth strictly more than the $S_t - K$ cash gained from early
-exercise: waiting keeps cash $\$K$ earning interest until $T$ while retaining the right to
-walk away if the stock later crashes below $K$. Hence, on dividend-free windows ($q = 0$),
-an American call is never exercised early and satisfies $C_t^{\text{Am}} = C_t^{\text{Eur}}$
----justifying our European valuation of dividend-filtered ETF calls in
-Chapter~\ref{ch:methodology}.
+\emph{European} options (e.g.\ \texttt{SPX}) allow exercise only at $T$, whereas
+\emph{American} options (single stocks and Sector ETFs) allow exercise at any $t \le T$
+\citep{hull2021}. Yet when an asset pays \emph{no dividends} before expiry ($q = 0$),
+\eqref{eq:bg_put_call_parity} with $P_t \ge 0$ and $e^{-r\tau} < 1$ ($r, \tau > 0$) implies
+$C_t^{\text{Am}} \ge C_t^{\text{Eur}} = P_t + S_t - K e^{-r\tau} > S_t - K$. A live call is
+always worth strictly more than its early-exercise payout $S_t - K$ (waiting earns interest
+on cash $\$K$ and preserves downside protection below $K$), so $C_t^{\text{Am}} =
+C_t^{\text{Eur}}$ on dividend-free intervals (Chapter~\ref{ch:methodology}).
 
 \paragraph{Empirical properties (``stylized facts'') of asset returns.}
-Pricing an option requires describing how logarithmic returns $r_t = \ln(S_t / S_{t-\Delta t})$
-behave over time. A basic random-walk model assumes returns follow an independent Gaussian
-(bell-curve) distribution with standard deviation $\sigma$---called \emph{volatility}, the
-standard measure of market risk. Real financial returns, however, share four universal
-statistical patterns known as \emph{stylized facts} \citep{cont2001, farhadi2003}:
+A simple random walk models log-returns $r_t = \ln(S_t / S_{t-\Delta t})$ as independent
+draws from a Gaussian bell curve with standard deviation $\sigma$ (\emph{volatility}). Real
+financial returns depart from Gaussianity in four universal \emph{stylized facts}
+\citep{cont2001, farhadi2003}:
 \begin{enumerate}
     \item \textbf{Absence of linear autocorrelations:} Past returns have near-zero linear
-    correlation with future returns, so the direction of the next move is almost
-    unpredictable.
-    \item \textbf{Heavy tails (excess kurtosis):} Tail weight is measured by
-    \emph{kurtosis}, $\kappa_4 = \EE[(r_t - \bar{r})^4]/\sigma^4$, which equals $3$ for any
-    Gaussian curve. Real returns have much fatter tails ($\kappa_4 \gg 3$, called
-    \emph{leptokurtic}) \citep{cont2001, farhadi2003}. Under a Gaussian distribution with
-    $16\%$ annualised volatility ($\approx 1\%$ per trading day), a $5\%$ one-day market
-    crash is a five-sigma event expected once every $14{,}000$ years; in real equity
-    markets, drops that large occur every few years.
-    \item \textbf{Volatility clustering:} Although return \emph{directions} are
-    uncorrelated, return \emph{sizes} ($\lvert r_t \rvert$ or $r_t^2$) stay positively
-    correlated over weeks: volatile days follow volatile days and calm follows calm before
-    reverting toward average levels.
-    \item \textbf{Leverage effect:} Volatility jumps sharply when stock prices fall,
-    creating negative correlation between returns and volatility.
+    correlation with future returns, making the next move's direction nearly unpredictable.
+    \item \textbf{Heavy tails (excess kurtosis):} Tail weight is measured by kurtosis
+    $\kappa_4 = \EE[(r_t - \bar{r})^4]/\sigma^4$ ($= 3$ for a Gaussian). Real returns are
+    \emph{leptokurtic} ($\kappa_4 \gg 3$): at $16\%$ annualised Gaussian volatility
+    ($\approx 1\%$ daily), a $5\%$ one-day crash is expected once every $14{,}000$ years,
+    yet equity indices suffer such drops every few years.
+    \item \textbf{Volatility clustering:} Return \emph{magnitudes} ($\lvert r_t \rvert$,
+    $r_t^2$) stay positively correlated over weeks---volatile days follow volatile days and
+    calm follows calm before reverting toward average levels.
+    \item \textbf{Leverage effect:} Volatility jumps sharply when equity prices fall,
+    creating negative return--volatility correlation.
 \end{enumerate}
 
 % =============================================================================
@@ -133,38 +104,32 @@ statistical patterns known as \emph{stylized facts} \citep{cont2001, farhadi2003
 % =============================================================================
 
 \paragraph{Core idea: cancelling risk via delta hedging.}
-Pricing an option once seemed impossible without knowing the stock's expected drift rate
-$\mu$, which depends on investor sentiment. \citet{blackscholes1973} solved this by showing
-that \emph{delta hedging} cancels directional stock risk over small time intervals
-\citep{hull2021}. If a dealer sells $100$ calls that each rise by $\$0.50$ per $\$1$ rise in
-the stock ($\Delta = 0.50$), holding $50$ shares offsets small price swings: a $\$2$ stock
-dip loses $\$100$ on the shares while gaining $\approx \$100$ on the cheaper short calls.
-Because continuous rebalancing removes random price risk over each instant $\dd t$,
-no-arbitrage forces the hedged portfolio to earn the risk-free rate $r$, cancelling $\mu$
-entirely.
+\citet{blackscholes1973} showed that pricing an option does not require knowing the stock's
+subjective expected drift $\mu$, because \emph{delta hedging} cancels first-order price risk
+\citep{hull2021}. If a dealer sells $100$ calls that gain $\$0.50$ per $\$1$ stock rise
+($\Delta = 0.50$), holding $50$ shares offsets small moves: a $\$2$ dip loses $\$100$ on the
+shares while gaining $\approx \$100$ on the short calls. Because continuous rebalancing
+removes random risk over each instant $\dd t$, no-arbitrage forces the hedged portfolio to
+earn the risk-free rate $r$, cancelling $\mu$ out completely.
 
 \paragraph{Step-by-step PDE derivation and closed-form solution.}
-\citet{blackscholes1973} assume $S_t$ follows geometric Brownian motion with constant drift
-$\mu$ and constant volatility $\sigma > 0$:
+Assume $S_t$ follows geometric Brownian motion with constant drift $\mu$, constant
+volatility $\sigma > 0$, and Wiener process $W_t$ ($\dd W_t \sim \mathcal{N}(0, \dd t)$).
+Because $\dd W_t$ scales as $\sqrt{\dd t}$, Taylor-expanding $V(S_t, t)$ to order $\dd t$
+retains $(\dd S_t)^2$ via $(\dd W_t)^2 = \dd t$, giving \emph{It\^o's lemma}
+\citep{hull2021}:
 \begin{equation}
     \dd S_t = \mu S_t \dd t + \sigma S_t \dd W_t,
-    \label{eq:bg_gbm_physical}
-\end{equation}
-where $W_t$ is a Wiener process (Brownian motion) whose independent Gaussian steps
-$\dd W_t$ have mean $0$ and variance $\dd t$. Because $\dd W_t$ scales as $\sqrt{\dd t}$,
-Taylor-expanding $V(S_t, t)$ to order $\dd t$ requires keeping the second-order
-$(\dd S_t)^2$ term. Applying $(\dd W_t)^2 = \dd t$ (with $\dd t\,\dd W_t = (\dd t)^2 = 0$)
-gives \emph{It\^o's lemma} \citep{hull2021}:
-\begin{equation}
+    \qquad
     \dd V = \frac{\partial V}{\partial t}\dd t
             + \frac{\partial V}{\partial S}\dd S_t
             + \frac{1}{2}\sigma^2 S_t^2 \frac{\partial^2 V}{\partial S^2}\dd t.
-    \label{eq:bg_ito_v}
+    \label{eq:bg_gbm_ito}
 \end{equation}
-Consider a portfolio $\Pi_t = V(S_t, t) - \Delta_t S_t$ holding one option and shorting
-$\Delta_t$ units of an asset paying continuous dividend yield $q$ (requiring dividend
-payments $q \Delta_t S_t \dd t$). Substituting \eqref{eq:bg_ito_v} into $\dd\Pi_t = \dd V -
-\Delta_t\dd S_t - q\Delta_t S_t\dd t$ yields
+For a portfolio $\Pi_t = V(S_t, t) - \Delta_t S_t$ holding one option and shorting
+$\Delta_t$ units of an asset paying continuous dividend yield $q$ (owing dividend cash flow
+$q \Delta_t S_t \dd t$), the wealth change $\dd\Pi_t = \dd V - \Delta_t\dd S_t - q\Delta_t
+S_t\dd t$ is
 \begin{equation}
     \dd\Pi_t = \left(\frac{\partial V}{\partial t}
                      + \frac{1}{2}\sigma^2 S_t^2 \frac{\partial^2 V}{\partial S^2}
@@ -172,10 +137,9 @@ payments $q \Delta_t S_t \dd t$). Substituting \eqref{eq:bg_ito_v} into $\dd\Pi_
                + \left(\frac{\partial V}{\partial S} - \Delta_t\right)\dd S_t.
     \label{eq:bg_dpi}
 \end{equation}
-Setting $\Delta_t = \partial V / \partial S$ eliminates the random $\dd S_t$ term completely.
-Since $\Pi_t$ is now locally riskless, no-arbitrage requires $\dd\Pi_t = r\Pi_t\dd t =
-r\bigl(V - S_t \frac{\partial V}{\partial S}\bigr)\dd t$. Equating both expressions for
-$\dd\Pi_t$ yields the Black--Scholes--Merton (BSM) PDE:
+Setting $\Delta_t = \partial V / \partial S$ eliminates the random $\dd S_t$ bracket. Since
+$\Pi_t$ is locally riskless, no-arbitrage requires $\dd\Pi_t = r\Pi_t\dd t = r\bigl(V -
+S_t \frac{\partial V}{\partial S}\bigr)\dd t$, yielding the Black--Scholes--Merton (BSM) PDE:
 \begin{equation}
     \frac{\partial V}{\partial t}
     + \frac{1}{2}\sigma^2 S^2 \frac{\partial^2 V}{\partial S^2}
@@ -183,52 +147,35 @@ $\dd\Pi_t$ yields the Black--Scholes--Merton (BSM) PDE:
     - r V = 0.
     \label{eq:bg_bsm_pde}
 \end{equation}
-
-Because $\mu$ vanished and was replaced by $r - q$, option prices match those in a
-hypothetical \emph{risk-neutral} world (measure $\QQ$) where assets grow at rate $r - q$
-($\dd S_t = (r - q)S_t\dd t + \sigma S_t\dd W_t$) and expected terminal payoffs are
-discounted at $r$, $V(S_t, t) = e^{-r\tau}\EE^{\QQ}[V(S_T, T) \mid S_t]$ \citep{hull2021}.
-Substituting log-moneyness $x = \ln(S/K)$ and $\tau = T - t$ transforms
-\eqref{eq:bg_bsm_pde} into the classical physics heat equation (motivating our dimensionless
-PINN coordinates in Chapter~\ref{ch:pinn}), whose closed-form European solutions are
-\begin{align}
-    C_{\text{BS}}(S_t, K, \tau, \sigma, r, q)
-        &= S_t e^{-q\tau}\Phi(d_1) - K e^{-r\tau}\Phi(d_2),
-        \label{eq:bg_bsm_call} \\
-    P_{\text{BS}}(S_t, K, \tau, \sigma, r, q)
-        &= K e^{-r\tau}\Phi(-d_2) - S_t e^{-q\tau}\Phi(-d_1),
-        \label{eq:bg_bsm_put}
-\end{align}
-where $\Phi(\cdot)$ and $\phi(\cdot)$ are the standard normal cumulative distribution and
-density functions, and
+Because $\mu$ vanished, prices match a \emph{risk-neutral} world (measure $\QQ$) where
+$\dd S_t = (r - q)S_t\dd t + \sigma S_t\dd W_t$ and $V(S_t, t) = e^{-r\tau}\EE^{\QQ}[V(S_T,
+T) \mid S_t]$. Under $x = \ln(S/K)$ and $\tau = T - t$, \eqref{eq:bg_bsm_pde} reduces to the
+heat equation, giving closed-form European call and put solutions:
 \begin{equation}
-    d_1 = \frac{\ln(S_t / K) + \bigl(r - q + \tfrac{1}{2}\sigma^2\bigr)\tau}{\sigma\sqrt{\tau}},
-    \qquad
-    d_2 = d_1 - \sigma\sqrt{\tau}.
-    \label{eq:bg_d1_d2}
+    C_{\text{BS}} = S_t e^{-q\tau}\Phi(d_1) - K e^{-r\tau}\Phi(d_2),
+    \quad
+    P_{\text{BS}} = K e^{-r\tau}\Phi(-d_2) - S_t e^{-q\tau}\Phi(-d_1),
+    \quad
+    d_{1,2} = \frac{\ln(S_t/K) + (r - q \pm \tfrac{1}{2}\sigma^2)\tau}{\sigma\sqrt{\tau}},
+    \label{eq:bg_bsm_call}
 \end{equation}
-\hl{Differentiating \eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put} gives exact hedging
-sensitivities (\emph{Greeks}): \emph{Delta} ($\Delta_C = e^{-q\tau}\Phi(d_1)$, $\Delta_P =
--e^{-q\tau}\Phi(-d_1)$), curvature \emph{Gamma} ($\Gamma = \partial^2 V_{\text{BS}}/\partial
-S_t^2 = e^{-q\tau}\phi(d_1)/(S_t\sigma\sqrt{\tau})$), and volatility sensitivity \emph{Vega}
-($\mathcal{V} = \partial V_{\text{BS}}/\partial\sigma = S_t e^{-q\tau}\phi(d_1)\sqrt{\tau}$),
-which peaks near $S_t \approx F$ and decays toward zero deep in or out of the money.}
+where $\Phi(\cdot)$ is the standard normal CDF. Trading desks also differentiate $V$ to
+obtain hedging sensitivities (\emph{Greeks}): \emph{Delta} ($\Delta = \partial V/\partial S$,
+the share hedge ratio), \emph{Gamma} ($\Gamma = \partial^2 V/\partial S^2$, curvature
+governing how rapidly $\Delta$ shifts), and \emph{Vega} ($\mathcal{V} = \partial V/\partial
+\sigma$, dollar sensitivity to volatility, peaking near $S_t \approx F$ and vanishing deep
+in the wings).
 
 \paragraph{Strengths, failure mode, and implied volatility smiles.}
-BSM is instant, transparent, and arbitrage-free, but constant $\sigma$ implies Gaussian
-returns---ignoring fat tails, clustering, and leverage, and therefore underpricing crash
-risk \citep{farhadi2003}. We see this failure directly through \emph{implied volatility}.
-Every input in \eqref{eq:bg_bsm_call} ($S_t, K, \tau, r, q$) is observable except future
-$\sigma$. Given a real market price $C_{\text{mkt}}$, traders solve
-$C_{\text{BS}}(S_t, K, \tau, \sigma_{\text{imp}}, r, q) = C_{\text{mkt}}$ backwards for the
-unique \emph{implied volatility} $\sigma_{\text{imp}}$ matching that quote. If BSM were
-exact, $\sigma_{\text{imp}}$ would be identical across all strikes. In reality, plotting
-$\sigma_{\text{imp}}$ against strike $K$ forms a curved \emph{volatility smile} or
-downward-sloping \emph{skew} \citep{hull2021}: when 30-day ATM S\&P~500 options trade near
-$\sigma_{\text{imp}} \approx 15\%$, crash-insurance puts at $K/S_t = 0.85$ routinely exceed
-$26\%$ because investors pay extra against heavy-tailed drops. Traders thus use BSM daily
-to convert dollar prices into implied volatilities, while seeking richer models to explain
-the smile itself.
+BSM is instant, yields exact smooth Greeks, and guarantees put--call parity, but constant
+$\sigma$ implies Gaussian log-returns and underprices crash risk \citep{farhadi2003}. Given
+an observed market price $C_{\text{mkt}}$, traders invert \eqref{eq:bg_bsm_call} via
+$C_{\text{BS}}(\sigma_{\text{imp}}) = C_{\text{mkt}}$ for the unique \emph{implied
+volatility} $\sigma_{\text{imp}}$. Instead of the flat line across strikes predicted by BSM,
+real markets display a curved \emph{volatility smile} or downward \emph{skew}
+\citep{hull2021}---e.g.\ $15\%$ ATM versus $>26\%$ for S\&P~500 crash-protection puts at
+$K/S_t = 0.85$. Markets thus use BSM to quote implied volatilities while requiring richer
+models to explain the smile.
 
 % =============================================================================
 \section{The Heston Stochastic Volatility Model}
@@ -236,17 +183,15 @@ the smile itself.
 % =============================================================================
 
 \paragraph{Core idea: random, mean-reverting volatility.}
-To produce a volatility smile naturally rather than plugging a different $\sigma$ into BSM
-for every strike, \citet{heston1993} lets instantaneous variance $v_t = \sigma_t^2$ evolve
-randomly under three physical mechanisms: (i)~a restoring pull toward a long-run mean
-$\theta$ at speed $\kappa$ (volatility clustering); (ii)~random variance noise scaled by
-volatility-of-variance $\xi$ (fattening both return tails); and (iii)~correlation
-$\rho \in (-1, 1)$ between price and variance shocks (with $\rho < 0$ driving volatility up
-when prices drop, creating the leverage effect and downward skew).
+To produce a volatility smile from asset dynamics rather than varying $\sigma$ ad hoc by
+strike, \citet{heston1993} lets instantaneous variance $v_t = \sigma_t^2$ fluctuate via
+three mechanisms: (i)~a restoring pull toward long-run mean $\theta$ at speed $\kappa$
+(clustering); (ii)~variance shocks scaled by volatility-of-variance $\xi$ (fatter tails);
+and (iii)~spot--variance correlation $\rho \in (-1, 1)$ (with $\rho < 0$ raising volatility
+during sell-offs to generate downward skew).
 
-\paragraph{Coupled SDEs, PDE, and characteristic-function solution.}
-Under $\QQ$, spot $S_t$ and variance $v_t$ obey two coupled SDEs \citep{heston1993,
-rouah2013}:
+\paragraph{Coupled SDEs, PDE, and Fourier pricing workflow.}
+Under $\QQ$, spot $S_t$ and variance $v_t$ obey \citep{heston1993, rouah2013}:
 \begin{align}
     \dd S_t &= (r - q) S_t \dd t + \sqrt{v_t}\, S_t \dd W_t^{(1)},
     \label{eq:bg_heston_sde_s} \\
@@ -254,15 +199,17 @@ rouah2013}:
     \qquad \EE^{\QQ}\!\bigl[\dd W_t^{(1)}\dd W_t^{(2)}\bigr] = \rho\dd t,
     \label{eq:bg_heston_sde_v}
 \end{align}
-from initial variance $v_0 > 0$ ($\xi$ is denoted \texttt{sigma\_v} in code). \hl{The
-$\sqrt{v_t}$ factor damps noise near zero so variance stays non-negative, remaining strictly
-positive when the \emph{Feller condition} $2\kappa\theta \ge \xi^2$ holds.} Because there are
-now two noise sources ($\dd W_t^{(1)}, \dd W_t^{(2)}$) and $v_t$ is not directly traded,
-forming a riskless portfolio requires hedging with both the underlying asset and a second
-option contract \citep{rouah2013}. Expanding $\dd V(S_t, v_t, t)$ via two-variable It\^o's
-lemma---adding $(\dd v_t)^2 = \xi^2 v_t \dd t$ and cross-term $\dd S_t \dd v_t = \rho\xi v_t
-S_t \dd t$---and equating the hedged return to $r$ (absorbing linear volatility risk premia
-into calibrated $\kappa$ and $\theta$) gives the Heston PDE:
+from initial variance $v_0 > 0$ ($\xi$ is \texttt{sigma\_v} in code). As $v_t \to 0$,
+$\sqrt{v_t}$ shuts off noise while the drift pulls upward at rate $\kappa\theta$; when the
+\emph{Feller condition} $2\kappa\theta \ge \xi^2$ holds, this upward pull outweighs noise
+$\xi$ and keeps $v_t > 0$ strictly.
+
+Cancelling two random shocks ($\dd W_t^{(1)}$ and $\dd W_t^{(2)}$) requires hedging with
+both the underlying asset and a second reference option \citep{rouah2013}. Two-variable
+It\^o expansion of $V(S_t, v_t, t)$ adds $(\dd v_t)^2 = \xi^2 v_t \dd t$ and the correlated
+cross-term $\dd S_t \dd v_t = \rho\xi v_t S_t \dd t$; equating riskless growth to $r$
+(absorbing linear volatility risk premia into calibrated $\kappa, \theta$) gives the Heston
+PDE:
 \begin{equation}
     \frac{\partial V}{\partial t}
     + \frac{1}{2}v S^2 \frac{\partial^2 V}{\partial S^2}
@@ -273,54 +220,21 @@ into calibrated $\kappa$ and $\theta$) gives the Heston PDE:
     - r V = 0.
     \label{eq:bg_heston_pde}
 \end{equation}
-
-While $S_T$ has no closed-form probability density, \citet{heston1993} solved
-\eqref{eq:bg_heston_pde} via its Fourier transform---the \emph{characteristic function}
-$\phi(u; \tau) = \EE^{\QQ}[\exp(i u \ln S_T) \mid S_t, v_0]$. Mirroring BSM
-\eqref{eq:bg_bsm_call}, Heston wrote $C_t = S_t e^{-q\tau} P_1 - K e^{-r\tau} P_2$, where
-the in-the-money probabilities $P_1, P_2$ have characteristic functions obeying PDEs of the
-same form. Because every log-price PDE coefficient is at most linear in $v$, substituting an
-exponential trial solution separates variables and reduces the PDE to two analytical
-ordinary differential equations in $\tau$ \citep{rouah2013}. In Heston's 1993 paper, the
-solution was written with growing $e^{+d\tau}$ terms that spiral across the negative real
-axis at longer maturities, causing a computer's complex logarithm to jump by $2\pi i$.
-Rearranging the ratio into the \citet{albrecher2007} ``little-trap'' form uses only decaying
-$e^{-d\tau}$ terms and eliminates these jumps:
-\begin{equation}
-    \phi(u; \tau)
-    = \exp\!\bigl(i u [\ln S_t + (r - q)\tau] + C(u, \tau) + D(u, \tau) v_0\bigr),
-    \label{eq:bg_heston_cf}
-\end{equation}
-with $\beta(u) = \kappa - i\rho\xi u$, $d(u) = \sqrt{\beta(u)^2 + \xi^2(i u + u^2)}$,
-$g(u) = (\beta(u) - d(u))/(\beta(u) + d(u))$, and
-\begin{equation}
-    C(u, \tau) = \frac{\kappa\theta}{\xi^2}\!\left[
-        (\beta - d)\tau - 2\ln\!\left(\frac{1 - g e^{-d\tau}}{1 - g}\right)
-    \right],
-    \qquad
-    D(u, \tau) = \frac{\beta - d}{\xi^2}\!\left(\frac{1 - e^{-d\tau}}{1 - g e^{-d\tau}}\right).
-    \label{eq:bg_heston_little_trap}
-\end{equation}
-Inverting the Fourier transform recovers $P_1$ and $P_2$ as one-dimensional integrals:
-\begin{equation}
-    P_2 = \frac{1}{2} + \frac{1}{\pi}\int_0^\infty
-          \operatorname{Re}\!\left[\frac{e^{-i u \ln K}\,\phi(u; \tau)}{i u}\right]\dd u,
-    \qquad
-    P_1 = \frac{1}{2} + \frac{1}{\pi}\int_0^\infty
-          \operatorname{Re}\!\left[\frac{e^{-i u \ln K}\,\phi(u - i; \tau)}{i u\, F}\right]\dd u.
-    \label{eq:bg_heston_p1p2}
-\end{equation}
-Numerical quadrature on \eqref{eq:bg_heston_p1p2} gives exact single-strike prices, while
-multiplying the call price by a damping factor $e^{\alpha \ln K}$ ($\alpha > 0$, making its
-Fourier transform finite as $K \to 0$) allows a single Fast Fourier Transform (FFT) to price
-an entire $N$-strike grid per expiry in $\mathcal{O}(N \log N)$ time \citep{rouah2013}.
+Unlike BSM, random variance makes the terminal distribution of $\ln S_T$ skewed and
+heavy-tailed with no simple formula in price space---but its \emph{Fourier transform}
+$\phi(u; \tau) = \EE^{\QQ}[e^{i u \ln S_T} \mid S_t, v_0]$ (the \emph{characteristic
+function}) has an exact closed-form solution \citep{heston1993}. Pricing therefore proceeds
+in two steps on a computer (exact equations in Appendix~\ref{app:fourier}): (1)~evaluate
+$\phi(u; \tau)$ using the \citet{albrecher2007} ``little-trap'' rearrangement, whose
+decaying $e^{-d\tau}$ terms prevent $2\pi i$ complex-logarithm jumps; and (2)~take a
+numerical inverse Fourier transform---either per strike via quadrature, or across a full
+strike grid via one Fast Fourier Transform (FFT) \citep{rouah2013}.
 
 \paragraph{Strengths and failure modes.}
-Five global parameters $(v_0, \kappa, \theta, \xi, \rho)$ capture fat tails, clustering, and
-skew arbitrage-free. However, daily five-parameter calibration is slow and struggles to fit
-deep wings and 1--2~year expiries simultaneously; moreover, because Brownian variance moves
-smoothly without jumps, Heston's short-dated smile flattens out as $\tau \to 0$,
-underpredicting steep short-maturity market skew.
+Five parameters $(v_0, \kappa, \theta, \xi, \rho)$ capture fat tails, clustering, and skew
+arbitrage-free. However, daily calibration is slow and struggles to fit deep wings and
+1--2~year expiries simultaneously, while smooth Brownian variance flattens the short-dated
+smile as $\tau \to 0$, underpredicting steep short-maturity market skew.
 
 % =============================================================================
 \section{Rough Volatility and Rough Heston}
@@ -328,169 +242,144 @@ underpredicting steep short-maturity market skew.
 % =============================================================================
 
 \paragraph{Core idea: why real volatility is ``rough''.}
-To explain why short-dated market skew is far steeper than Heston predicts,
-\citet{gatheral2018} measured how much real log-volatility $\ln\sigma_t$ changes over a time
-lag $\Delta$:
+\citet{gatheral2018} showed that empirical log-volatility changes over lag $\Delta$ scale as
+$\EE\bigl[\lvert \ln\sigma_{t+\Delta} - \ln\sigma_t \rvert^m\bigr] \propto \Delta^{m H}$
+($m > 0$), where the \emph{Hurst exponent} $H \in (0, 1)$ measures smoothness. Brownian
+motion has independent steps scaling as $\Delta^{0.5}$ ($H = 0.5$), whereas $H < 0.5$ means
+steps tend to reverse each other in jagged bursts. Real equity indices exhibit $H \approx
+0.1$ \citep{gatheral2018}. Over a short horizon $\tau$, log-price moves scale like Brownian
+$\tau^{1/2}$ while rough volatility moves scale as $\tau^H$, so ATM skew (the ratio of
+volatility change to log-price change) scales as
 \begin{equation}
-    \EE\bigl[\lvert \ln\sigma_{t+\Delta} - \ln\sigma_t \rvert^m\bigr]
-    \propto \Delta^{m H},
-    \qquad m > 0,
+    \EE\bigl[\lvert \ln\sigma_{t+\Delta} - \ln\sigma_t \rvert^m\bigr] \propto \Delta^{m H},
+    \qquad
+    \text{ATM Skew} \sim \frac{\Delta\sigma}{\Delta\ln S}
+    \propto \frac{\tau^H}{\tau^{1/2}} = \tau^{H - 1/2}.
     \label{eq:bg_rough_scaling}
 \end{equation}
-where the \emph{Hurst exponent} $H \in (0, 1)$ measures path smoothness. Standard Brownian
-motion has independent steps growing as $\sqrt{\Delta} = \Delta^{0.5}$ ($H = 0.5$). When
-$H > 0.5$, steps persist in smooth trends; when $H < 0.5$, consecutive steps tend to reverse
-each other, creating jagged, rapidly fluctuating paths. Real equity indices exhibit
-$H \approx 0.1$ \citep{gatheral2018}. Over a short horizon $\Delta = 0.01$~years
-($\approx 3.6$~days), a Brownian path moves like $(0.01)^{0.5} = 0.10$, whereas a rough path
-moves like $(0.01)^{0.1} \approx 0.63$---six times larger---\hl{naturally producing the steep
-$\tau^{H - 1/2} \approx \tau^{-0.4}$ short-dated skew seen in S\&P~500 options without
-adding jumps.}
+Standard Heston ($H = 0.5$) gives $\tau^0 = 1$ (flat as $\tau \to 0$), whereas $H \approx
+0.1$ gives $\tau^{-0.4}$, naturally steepening near expiry without jump parameters.
 
-\paragraph{From Heston to Rough Heston.}
-Writing Heston's SDE \eqref{eq:bg_heston_sde_v} in integral form gives every past shock at
-time $s < t$ an equal weight of $1$. \citet{eleuch2019} instead weight past shocks by a
-power-law memory kernel with $\alpha = H + \tfrac{1}{2} \in (\tfrac{1}{2}, 1)$:
+\paragraph{Power-law memory and trade-off.}
+Integrating Heston's SDE \eqref{eq:bg_heston_sde_v} gives every past shock at $s < t$ weight
+$1$. \citet{eleuch2019} replace this with a power-law memory kernel of order $\alpha = H +
+\tfrac{1}{2} \in (\tfrac{1}{2}, 1)$:
 \begin{equation}
     v_t = v_0
           + \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1}\,\kappa(\theta - v_s)\dd s
           + \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1}\,\xi\sqrt{v_s}\dd W_s^{(2)},
     \label{eq:bg_rough_volterra}
 \end{equation}
-where $\Gamma(\alpha)$ is the Gamma function. Setting $H = 0.5$ ($\alpha = 1$) gives weight
-$(t - s)^0 / \Gamma(1) = 1$, recovering standard Heston. For $H < 0.5$, the negative
-exponent $\alpha - 1 = H - \tfrac{1}{2} \approx -0.4$ heavily weights recent shocks
-($s \to t$) while retaining long-term memory. \citet{eleuch2019} proved that Rough Heston
-still admits an exponential characteristic function ready for the same FFT pricer:
-\begin{equation}
-    \phi_{\text{RH}}(u; \tau)
-    = \exp\!\left(
-        i u [\ln S_t + (r - q)\tau]
-        + \kappa\theta \int_0^\tau h(u, s)\dd s
-        + v_0\,\frac{1}{\Gamma(1 - \alpha)}\int_0^\tau (\tau - s)^{-\alpha} h(u, s)\dd s
-    \right),
-    \label{eq:bg_rough_cf}
-\end{equation}
-where $h(u, t) = \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1} F\bigl(u,
-h(u, s)\bigr)\dd s$ ($h(u, 0) = 0$) uses the same quadratic $F(u, h) = \tfrac{1}{2}(-u^2 -
-i u) + (i\rho\xi u - \kappa)h + \tfrac{1}{2}\xi^2 h^2$ as standard Heston.
-
-\paragraph{Strengths and failure mode.}
-Rough Heston steepens short-dated OTM skew with no extra smile parameters once $H$ is fixed
-from historical returns. Its drawback is speed and term-structure rigidity: because $v_t$
-now remembers its entire past path, $h(u, t)$ has no closed-form solution and must be
-integrated numerically by summing over prior time steps ($\mathcal{O}(N_{\text{steps}}^2)$
-per frequency), while using a single scalar $v_0$ can distort ATM levels when short- and
-long-dated market volatilities differ sharply (Section~\ref{sec:rough_heston}).
+which recovers standard Heston at $H = 0.5$ ($\alpha = 1$) and heavily weights recent shocks
+($\alpha - 1 \approx -0.4$) when $H < 0.5$. Rough Heston still prices options via an FFT
+characteristic function (Appendix~\ref{app:fourier}), but because $v_t$ now remembers its
+entire past path, Heston's closed-form Fourier formula is replaced by a time-stepping
+numerical fractional solver, multiplying runtime roughly tenfold
+(Section~\ref{sec:rough_heston}).
 
 % =============================================================================
 \section{Machine Learning and Physics-Informed Neural Networks}
 \label{sec:bg_ml_pinn}
 % =============================================================================
 
-\paragraph{Pricing as supervised regression.}
-Rather than assuming an equation for stock movements, machine learning learns a pricing map
-$\hat{y}_i = f_\vartheta(\mathbf{x}_i)$ directly from historical market data
-\citep{hutchinson1994}, using contract features (moneyness, $\tau$, rates) and lagged
-volatility indicators $\mathbf{x}_i$. \hl{To stay independent of the overall index level $S_t$,}
-models predict one of three targets: (i)~normalised price $V/S_t$; (ii)~a residual
-correction added to a BSM baseline; or (iii)~implied volatility $\hat{\sigma}$, plugged into
-\eqref{eq:bg_bsm_call}--\eqref{eq:bg_bsm_put} to obtain a dollar price \hl{(which guarantees
-put--call parity and damps errors in low-vega wings, using $\mathcal{V}_i^2$ sample weights
-to align training with dollar RMSE} \citep{christoffersen2004}).
+\paragraph{Supervised regression and tree ensembles.}
+Machine learning makes no assumption about asset dynamics, instead fitting a pricing map
+$\hat{y}_i = f_\vartheta(\mathbf{x}_i)$ directly from historical contract terms and lagged
+volatility features $\mathbf{x}_i$ \citep{hutchinson1994} (predicting normalised prices, BSM
+residuals, or implied volatilities; Chapter~\ref{ch:ml}).
 
-\paragraph{Tree ensembles: Random Forests and Gradient Boosted Trees.}
-A decision tree splits feature space using simple yes/no thresholds (e.g.\ $K/S_t < 0.95$)
-and predicts a constant average inside each leaf. Combining many trees $h_m(\mathbf{x})$
-overcomes single-tree overfitting in two ways:
+A decision tree splits feature space using yes/no thresholds (e.g.\ $K/S_t < 0.95$) and
+outputs a constant average in each leaf box. Ensembles combine $M$ trees $h_m(\mathbf{x})$
+to curb single-tree overfitting:
 \begin{equation}
     \hat{f}_{\text{RF}}(\mathbf{x}) = \frac{1}{M}\sum_{m=1}^M h_m(\mathbf{x}),
     \qquad
     f_m^{\text{GBM}}(\mathbf{x}) = f_{m-1}^{\text{GBM}}(\mathbf{x}) + \eta\, h_m(\mathbf{x}).
     \label{eq:bg_tree_ensembles}
 \end{equation}
-\emph{Random Forests} (RF) train $M$ deep trees independently in parallel on random subsets
-of rows and features, averaging their votes to cancel noise. \emph{Gradient Boosted Trees}
-build shallow trees \emph{sequentially}, where each new tree learns to correct the residual
-errors of the previous ensemble at learning rate $\eta \in (0, 1)$; \emph{histogram-based}
-boosting (\texttt{HistGBM}) groups continuous inputs into $256$ bins first, speeding up
-split searches dramatically on large option chains. Trees need no feature scaling and fit
-tabular skews accurately, but because leaf outputs are constant, $\hat{f}(\mathbf{x})$ is a
-staircase step function: it cannot extrapolate into unseen volatility levels, and its
-derivatives are zero on flat steps with sudden jumps at split edges, \hl{making raw tree Greeks
-useless for hedging.}
+\emph{Random Forests} (RF) average $M$ deep trees trained independently in parallel on
+random subsets of data and features. \emph{Gradient Boosted Trees} build shallow trees
+\emph{sequentially}, each tree fitting the residual errors of the previous ensemble at
+learning rate $\eta \in (0, 1)$, with \emph{histogram-based} boosting (\texttt{HistGBM})
+binning continuous features into $256$ quantiles for speed. Trees require no input scaling
+and excel on tabular skews, but constant leaf outputs make $\hat{f}(\mathbf{x})$ a flat
+staircase: trees cannot extrapolate beyond training regimes, and $\partial\hat{f}/\partial
+S = 0$ on flat steps with infinite jumps at split edges, making raw tree Delta and Gamma
+unusable for hedging.
 
 \paragraph{Neural networks: MLP, LSTM, and GAN.}
-Neural networks replace flat steps with smooth functions. A \emph{Multi-Layer Perceptron}
-(MLP) passes standardized inputs through stacked layers of weighted sums and smooth
-nonlinear activation functions, $\mathbf{z}^{(\ell)} = \sigma_{\text{act}}\bigl(
-\mathbf{W}^{(\ell)}\mathbf{z}^{(\ell-1)} + \mathbf{b}^{(\ell)}\bigr)$
-\citep{hutchinson1994}. An \emph{LSTM} adds recurrent ``memory gates'' over a sequence of
-recent trading days (past volatility, returns, and rates) so the network tracks volatility
-clustering over time. A conditional \emph{GAN} pits a \emph{generator} network predicting
-option values against an \emph{assessor} (discriminator) trained to tell real market pairs
-apart from generated ones, \hl{regularising surface realism before setting noise to zero at test
-time for fast deterministic pricing.} Neural models offer sub-second batched inference and
-smooth derivatives, but are data-hungry black boxes with no built-in knowledge of
-no-arbitrage, risking severe overfitting on thin option chains.
+Neural networks replace flat steps with smooth functions \citep{hutchinson1994}. In a
+\emph{Multi-Layer Perceptron} (MLP), standardized inputs $\mathbf{z}^{(0)} = \mathbf{x}$
+pass through $L$ layers of neurons:
+\begin{equation}
+    \mathbf{z}^{(\ell)}
+    = \sigma_{\text{act}}\!\bigl(\mathbf{W}^{(\ell)}\mathbf{z}^{(\ell-1)} + \mathbf{b}^{(\ell)}\bigr),
+    \qquad \ell = 1, \dots, L.
+    \label{eq:bg_mlp_layer}
+\end{equation}
+Each layer multiplies the previous outputs by tunable \emph{weights} $\mathbf{W}^{(\ell)}$,
+adds shift \emph{biases} $\mathbf{b}^{(\ell)}$, and applies a curved \emph{activation
+function} $\sigma_{\text{act}}(\cdot)$ (without which stacked linear layers collapse into a
+flat plane), fitting parameters via gradient descent. An \emph{LSTM} prepends recurrent
+``memory gates'' across a sequence of past trading days to track volatility clustering over
+time. A \emph{GAN} pairs a \emph{generator} predicting option values against an
+\emph{assessor} (discriminator) trained to distinguish real market pairs from generated
+ones, encouraging realistic surfaces. Neural networks offer sub-second batched pricing and
+smooth derivatives, but are data-hungry black boxes unaware of no-arbitrage laws, risking
+overfitting on thin chains.
 
 \paragraph{Physics-Informed Neural Networks (PINNs).}
-\citet{raissi2019} embedded physical differential equations directly into neural network
-training, an approach adapted to the Heston PDE by \citet{hainaut2024}. Using exact
-automatic differentiation (\texttt{autograd}), the network's derivatives ($\partial_t
-u_\vartheta, \partial_S u_\vartheta, \partial_{SS} u_\vartheta, \dots$) \hl{are evaluated at
-$N_c$ random synthetic \emph{collocation points} across the domain} and penalised whenever
-the PDE residual $\mathcal{R}[u_\vartheta]$ (the left-hand side of \eqref{eq:bg_bsm_pde} or
-\eqref{eq:bg_heston_pde}) departs from zero:
+\citet{raissi2019} embedded differential equations directly into neural network loss
+functions, adapted to Heston pricing by \citet{hainaut2024}. Using automatic differentiation
+(\texttt{autograd}), the network's exact derivatives ($\partial_t u_\vartheta, \partial_S
+u_\vartheta, \partial_{SS} u_\vartheta, \dots$) are evaluated at $N_c$ randomly generated
+synthetic coordinate vectors (\emph{collocation points}, drawn across a broad box of
+realistic market values without using market quotes) and penalised whenever the PDE residual
+$\mathcal{R}[u_\vartheta]$ from \eqref{eq:bg_bsm_pde} or \eqref{eq:bg_heston_pde} is
+nonzero:
 \begin{equation}
     \mathcal{L}(\vartheta)
     = \underbrace{\lambda_{\text{data}}\mathcal{L}_{\text{data}}(\vartheta)}_{\text{market quotes}}
       + \underbrace{\lambda_{\text{pde}}\,\frac{1}{N_c}\sum_{j=1}^{N_c}
-        \bigl\lvert \mathcal{R}[u_\vartheta](\mathbf{z}_j) \bigr\rvert^2}_{\text{PDE at collocation points}}
+        \bigl\lvert \mathcal{R}[u_\vartheta](\mathbf{z}_j) \bigr\rvert^2}_{\text{PDE at random collocation points}}
       + \underbrace{\lambda_{\text{payoff}}\mathcal{L}_{\text{payoff}}(\vartheta)
       + \lambda_{\text{bc}}\mathcal{L}_{\text{bc}}(\vartheta)}_{\text{expiry \& far-edge boundaries}}.
     \label{eq:bg_pinn_loss}
 \end{equation}
-Setting $\lambda_{\text{data}} = 0$ yields a \emph{pure-physics} PDE solver needing zero
-market quotes; $\lambda_{\text{data}} > 0$ yields a \emph{hybrid} pricer guided by data
-where quotes exist and constrained by the PDE across sparse gaps or unseen regimes. Smooth
-activations such as $\operatorname{SiLU}(z) = z / (1 + e^{-z})$ are essential: standard
-$\operatorname{ReLU}(z) = \max(z, 0)$ consists of straight lines with zero second
-derivative everywhere, which would erase the $\partial^2 V / \partial S^2$ and
-$\partial^2 V / \partial v^2$ diffusion terms from the PDE. PINNs provide smooth
-\texttt{autograd} Greeks and physically guided extrapolation, at the cost of slower
-higher-order training and enforcing the PDE only approximately as a soft penalty.
+Setting $\lambda_{\text{data}} = 0$ gives a \emph{pure-physics} PDE solver needing zero
+market quotes; $\lambda_{\text{data}} > 0$ gives a \emph{hybrid} pricer fitted to data and
+regularised by the PDE across empty gaps or unseen volatility shifts. Smooth activations
+such as $\operatorname{SiLU}(z) = z / (1 + e^{-z})$ are mandatory because straight-line
+$\operatorname{ReLU}(z) = \max(z, 0)$ has zero second derivative everywhere, erasing
+$\partial^2 V/\partial S^2$ and $\partial^2 V/\partial v^2$. PINNs yield smooth
+\texttt{autograd} Greeks and physics-guided extrapolation, traded off against slower
+higher-order training and soft PDE enforcement.
 
 % =============================================================================
 \section{Summary of Prior Empirical Comparisons}
 \label{sec:bg_prior_comparisons}
 % =============================================================================
 
-\citet{hutchinson1994} first showed that neural networks could learn BSM prices and useful
-delta hedges from S\&P~500 futures options, while \citet{christoffersen2004} proved that
-models must be trained and evaluated under aligned loss functions so cheap wing quotes do
-not distort dollar RMSE rankings. More recently, \citet{hainaut2024} trained a pure-physics
-Heston PINN across state and parameter inputs $(t, S, v, r, \kappa, \theta, \xi, \rho, T)$,
-achieving ${\sim}\,4\%$ relative error on in-the-money puts without price data, though
-accuracy varied by state and was not benchmarked on walk-forward market chains against tree
-ensembles.
+\citet{hutchinson1994} showed that neural networks recover BSM prices and delta hedges from
+data, while \citet{christoffersen2004} proved that training and evaluation losses must be
+aligned so cheap wing quotes do not distort dollar RMSE rankings. Recently,
+\citet{hainaut2024} trained a pure-physics Heston PINN across $(t, S, v, r, \kappa, \theta,
+\xi, \rho, T)$ to ${\sim}\,4\%$ relative error on ITM puts without market data, but did not
+benchmark walk-forward market chains against tree ensembles.
 
-On real equity quotes, \citet{milyushkov2025} compared MLP, Random Forest, and CatBoost
-against BSM and Heston across $1{,}087$ Apple (\texttt{AAPL}) call options, reporting ML
-mean squared errors ($1.8$--$4.9\,\text{\$}^2$) far below Heston ($10.4\,\text{\$}^2$) and
-BSM ($211.6\,\text{\$}^2$). Three methodological caveats, however, prevent taking those
-gains at face value:
+On real quotes, \citet{milyushkov2025} compared MLP, Random Forest, and CatBoost against BSM
+and Heston across $1{,}087$ Apple (\texttt{AAPL}) calls, reporting ML MSEs
+($1.8$--$4.9\,\text{\$}^2$) far below Heston ($10.4\,\text{\$}^2$) and BSM
+($211.6\,\text{\$}^2$). Three caveats, however, undermine those headline numbers:
 \begin{enumerate}
-    \item \textbf{Implied-volatility leakage and single-day splitting:} Today's implied
-    volatility---backed out from today's market price---was fed directly into the ML models
-    as an input on a randomly split single-day chain, partly handing ML the answer.
-    \item \textbf{Uncalibrated Heston and American dividends:} Heston was evaluated at fixed
-    textbook parameters rather than calibrated to market quotes, and European formulas were
-    applied to American \texttt{AAPL} calls without filtering out dividend ex-dates.
-    \item \textbf{Narrow sample without PINNs or regime analysis:} Evaluating $1{,}087$
-    calls on one stock and one day cannot reveal how accuracy shifts across volatility
-    regimes, moneyness wings, or sectors, nor how PINNs compare with classical and ML
-    pricers.
+    \item \textbf{Implied-volatility leakage:} Today's implied volatility---backed out from
+    today's market price---was fed into ML on a randomly split single-day chain, partly
+    handing ML the answer.
+    \item \textbf{Uncalibrated Heston and American dividends:} Heston used fixed textbook
+    parameters rather than market calibration, and European formulas were applied to
+    American \texttt{AAPL} calls without dividend filtering.
+    \item \textbf{No regime, sector, or PINN analysis:} One stock on one day cannot test
+    volatility shifts, moneyness wings, sectors, or PINNs.
 \end{enumerate}
 
 \begin{table}[htbp]
@@ -529,7 +418,5 @@ Physics-informed
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:bg_model_families} highlights why no single approach wins everywhere.
-Chapter~\ref{ch:methodology} therefore constructs a leak-free, chronologically lagged
-benchmark across S\&P~500 and Sector ETF options to compare all approaches fairly and map
-which model excels in each regime.
+Table~\ref{tab:bg_model_families} shows why no single paradigm wins everywhere, motivating
+the leak-free walk-forward benchmark in Chapter~\ref{ch:methodology}.
