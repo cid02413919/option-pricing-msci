@@ -811,3 +811,38 @@ Compared the S&P 500 network with sticky strike (Black-Scholes using today's IV,
 <img src="figures/nn_iv_correction_sticky_strike_spx_rmse_by_feature.png" width="1000">
 
 The neural network beats sticky strike overall, and has almost no bias, while sticky strike underprices by about $3 on average. The network is better for near-the-money options and for longer gaps between the pricing days, but sticky strike is better for deep out-of-the-money options (moneyness below about 0.95), options very close to expiry, and when pricing only 1–5 days ahead.
+
+---
+
+## 29/12/2026 – Find the Sticky Strikes weakness
+
+**Aims:**
+- To find the conditions in which the Sticky Strike models errors are largest.
+
+**Work:**
+- The sticky strike model assumes that the implied volatility doesnt change, therefore we predict it to be least accurate when the implied volatility makes large jumps.
+
+Created `sticky_strike_error_wrt_spot_return.py`, which plots the RMSE of the sticky strike model against the spot return, (future spot − today's spot) / today's spot.
+
+- S&P 500 calls and puts, 01/01/2021 to 31/12/2023.
+- On each Wednesday, 2000 options are picked at random, each with a random later trading day before expiry.
+- Each option is priced on that later day with Black-Scholes, using the implied volatility from the Wednesday.
+- Options with no usable quote on the later day are dropped (about 15%).
+
+**Results:**
+
+Overall RMSE: $12.21, over 265,550 options.
+
+<img src="figures/sticky_strike_error_wrt_spot_return_spx.png" width="700">
+
+| Spot return | RMSE | Options |
+|---|---|---|
+| −20% | $17.67 | 295 |
+| −10% | $14.57 | 4,058 |
+| 0% | $7.11 | 62,188 |
+| +10% | $22.27 | 6,472 |
+| +20% | $34.70 | 492 |
+
+The error is smallest when the spot price has barely changed, and grows as it moves in either direction, more steeply for positive returns.
+
+**Disclaimer:** the outer data points have few options contributing to them, so they are unreliable. Below −22% and above +24%, each point has 54 options or fewer, and some have only 1 or 2.
