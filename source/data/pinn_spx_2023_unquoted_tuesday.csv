@@ -1,0 +1,4 @@
+Model,N quotes,RMSE ($),MdAE ($),MAPE (%)
+Heston (calibrated on previous day),30895,4.171812,1.679244,9.431982
+Heston PINN (pure physics),30895,10.061520,2.839029,25.480864
+Heston PINN (hybrid data + PDE),30895,6.458970,2.248634,65.634812

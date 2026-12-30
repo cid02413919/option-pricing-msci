@@ -1,0 +1,147 @@
+\chapter{Machine Learning Models}
+\label{ch:ml}
+
+\todo{5--6 pages: Random Forest (tuning + moneyness ablation), HistGBM (3-target comparison with step-function analysis), Standard MLP, LSTM, and GAN, plus Milyushkov (2025) AAPL reproduction and leak-free control.}
+
+\section{Feature Engineering and Target Formulations}
+\section{Random Forest Baseline and Feature Ablation}
+\section{Gradient Boosted Trees}
+\section{Neural Network Architectures: MLP, LSTM, and GAN}
+\section{Unified Accuracy, Runtime, and Regime Benchmark on SPX (2023)}
+\label{sec:ml_unified_benchmark}
+
+To compare classical and machine learning pricers on a strictly equal footing, all nine
+models were evaluated on weekly Wednesday S\&P~500 index (SPX) European calls and puts
+over March--December 2023 ($702{,}009$ option quotes across $44$ trading dates, with
+January--February 2023 reserved as the initial training pool for the expanding-window
+monthly walk-forward ML models).%
+% NOTE: Do not mix the calls-only random-horizon SPX NN RMSE ($5.26 vs. $6.35
+% sticky-strike from test_ml_models_spx.py) into this weekly calls+puts table.
+Crucially, every classical and ML model shares the \emph{exact same 1-trading-day
+information cutoff} (Tuesday market close predicting Wednesday prices): classical
+\texttt{lagged\_iv} and Heston read Tuesday's cached option chain, and the ML feature
+pipeline constructs $\sigma_{\text{lag}}$, $\Delta_{\text{lag}}$, market-wide 1-month
+ATM IV, and the 1-day index return from the same Tuesday snapshot.
+
+To enforce optimization fairness and align training with dollar-price RMSE (following
+Christoffersen and Jacobs), all five ML models were trained using identical clipped
+Black--Scholes vega-squared sample weights,
+$w_i \propto \operatorname{clip}\!\bigl((\mathcal{V}_i / \operatorname{med}(\mathcal{V}))^2,\, 0.05,\, 20\bigr)$,
+computed strictly on training rows. The three neural architectures (MLP, LSTM head, and
+GAN generator) share a matched $128\text{--}128\text{--}64$ SiLU backbone with
+chronological early stopping (15\% validation dates, patience 7, max 45 epochs;
+HistGBM also uses 15\% validation early stopping, and Random Forest uses regularized
+trees with \texttt{max\_depth=20}, \texttt{min\_samples\_leaf=10}). Every ML model was
+run under two feature regimes: (i)~\emph{with 1-day lagged option IV} (all 11 features,
+predicting an IV adjustment over $\sigma_{\text{lag}}$); and (ii)~\emph{quote-free}
+(removing $\sigma_{\text{lag}}$, $\Delta_{\text{lag}}$, and \texttt{is\_new} so the
+model predicts IV directly from the 8 contract terms and Tuesday's market-level vol and
+return, simulating newly listed or illiquid contracts). All wall-clock timings exclude
+data downloads and cache I/O \verify{insert CPU/RAM/GPU machine specifications}.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Overall pricing error and cumulative wall-clock runtime on SPX weekly Wednesday
+calls and puts (2023-03-01 to 2023-12-27; $702{,}009$ quotes across $44$ days). All
+classical and ML models use the exact same 1-trading-day cutoff (Tuesday close to
+Wednesday), and all ML models use clipped $\mathcal{V}^2$-weighted IV loss with
+validation early stopping. Classical timings shown are from the lagged-IV run
+(quote-free run within $\pm 0.15$\,s).}
+\label{tab:spx_2023_unified_benchmark}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{With 1-day lagged IV} & \multicolumn{3}{c}{Quote-free ML} & \multicolumn{2}{c}{Runtime (s)\textsuperscript{a}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-9}
+Model & RMSE (\$) & MdAE (\$) & MAPE (\%) & RMSE (\$) & MdAE (\$) & MAPE (\%) & Train & Pred \\
+\midrule
+BS hist.\ vol (60d ZM) & 35.778 & 8.767 & 40.48 & 35.778 & 8.767 & 40.48 & 0.00 & 0.232 \\
+BS VIX                 & 27.614 & 9.173 & 56.96 & 27.614 & 9.173 & 56.96 & 0.00 & 0.212 \\
+BS lagged IV (1-day)   &  3.188 & 1.216 &  6.90 &  3.188 & 1.216 &  6.90 & 0.00 & 0.210 \\
+Heston (1-day calib.)  & 16.171 & 2.732 & 18.11 & 16.171 & 2.732 & 18.11 & 191.25 & 3.899 \\
+\midrule
+Random Forest          &  3.504 & 1.344 &  7.89 &  9.463 & 2.448 & 24.07 & 461.15 / 248.74 & 1.392 / 1.942 \\
+HistGBM                &  3.749 & 1.277 &  8.20 &  9.415 & 2.234 & 17.85 &  34.54 /  59.61 & 2.258 / 4.137 \\
+MLP                    &  6.431 & 1.964 & 14.16 & 15.438 & 3.732 & 58.03 & 154.87 / 183.86 & 0.685 / 0.667 \\
+LSTM                   &  5.934 & 2.031 & 15.82 & 14.899 & 3.199 & 26.94 & 401.61 / 439.13 & 2.885 / 2.952 \\
+GAN (Gen.--Assessor)   &  6.670 & 1.896 & 14.91 & 12.563 & 2.932 & 49.33 & 340.53 / 399.66 & 0.697 / 0.695 \\
+\bottomrule
+\multicolumn{9}{@{}l@{}}{\scriptsize \textsuperscript{a}For ML rows, runtimes are reported as ``with lagged IV / quote-free'' summed over the 10 walk-forward months.}
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:spx_2023_unified_benchmark} establishes four principal conclusions.
+First, when a previous trading day's quote exists, sticky-strike Black--Scholes with
+1-day-lagged IV remains the tightest overall single-model benchmark (\$3.188 RMSE,
+\$1.216 MdAE, 6.90\% MAPE) at negligible compute cost (0.21\,s). With aligned 1-day
+inputs, Random Forest (\$3.504 RMSE) and HistGBM (\$3.749 RMSE, \$1.277 MdAE) close
+nearly all of the gap while outperforming daily-calibrated Heston (\$16.171 RMSE) by
+over $4\times$, and all three neural models (LSTM \$5.934, MLP \$6.431, GAN \$6.670)
+outperform Heston by roughly $2.5\times$.
+
+Second, in the \emph{quote-free} regime---without any contract-specific lagged IV or
+daily chain calibration---\emph{every} ML model outperforms Heston on overall RMSE.
+HistGBM achieves \$9.415 RMSE, \$2.234 MdAE, and 17.85\% MAPE (beating Heston on all
+three accuracy metrics simultaneously) while training in 59.61\,s across all 10 months
+($3.2\times$ faster than Heston's 191.25\,s calibration). Random Forest matches HistGBM
+on RMSE (\$9.463), while GAN is the strongest quote-free neural architecture (\$12.563
+RMSE), followed by LSTM (\$14.899) and MLP (\$15.438). This confirms that ML models
+genuinely learn the SPX implied-volatility surface from contract geometry and market
+regime rather than merely copying lagged quotes.
+
+Third, the speed--accuracy trade-off sharply separates the model families. HistGBM is
+the clear training-efficiency leader (34.54\,s with lagged IV; 59.61\,s quote-free---up
+to $13\times$ faster than Random Forest and $3$--$5.5\times$ faster than Heston
+calibration), whereas MLP and GAN dominate ML inference speed (${\approx}\,0.68$\,s to
+price $702{,}009$ quotes, roughly $6\times$ faster than Heston FFT).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{heatmap_winner_spx_2023_1day_quote_free.png}
+\caption{Moneyness $\times$ maturity winning-model map for the 1-day-aligned quote-free
+benchmark (left: all nine models; right: excluding 1-day lagged IV). When contract-specific
+quotes are unavailable (right), Heston wins inside its core calibration region
+($K/S \in [0.90, 1.20]$, $7$--$365$ days), whereas quote-free HistGBM dominates the
+deep downside skew ($K/S < 0.90$), ultra-short maturities ($0$--$7$ days), and
+long-dated wings.}
+\label{fig:heatmap_winner_quote_free}
+\end{figure}
+
+Fourth, breaking RMSE down across the moneyness $\times$ maturity surface
+(Figure~\ref{fig:heatmap_winner_quote_free}) reveals clear regime specialisation that
+directly motivates adaptive model selection. In the quote-free setting (right panel),
+Heston wins across the central near-the-money calibration box ($K/S \in [0.90, 1.20]$,
+$7$--$365$ days), precisely where its daily calibration fits liquid quotes. Outside
+that core---particularly in the deep downside skew ($K/S < 0.90$ across all maturities),
+ultra-short maturities ($0$--$7$ days, where classical smooth diffusion fails to capture
+the steep short-dated smile), and long-dated wings---Heston's 5-parameter extrapolation
+degrades sharply (\$18--\$25 RMSE), whereas quote-free HistGBM remains stable
+(\$5--\$14 RMSE). Even when 1-day lagged IV is available, RF, HistGBM, and Heston
+outperform sticky-strike Black--Scholes in 12 of the 64 moneyness--maturity cells
+(primarily short-dated and far-upside contracts; see
+\texttt{heatmap\_winner\_spx\_2023\_1day\_with\_iv\_lag.png}).
+Figures~\ref{fig:heatmap_rmse_grid_with_iv_lag} and~\ref{fig:heatmap_rmse_grid_quote_free}
+show the full per-model RMSE surfaces across all nine models for both regimes,
+highlighting where constant-volatility Black--Scholes and Heston deteriorate relative
+to the tree ensembles and neural networks \verify{compute exact overall RMSE achieved
+by a hybrid/adaptive regime selector combining Heston in the core with quote-free GBM
+in the wings}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{heatmap_rmse_grid_spx_2023_1day_with_iv_lag.png}
+\caption{Per-model RMSE (\$) across moneyness and maturity buckets for the
+1-day-aligned benchmark with lagged option IV (shared log colour scale).}
+\label{fig:heatmap_rmse_grid_with_iv_lag}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{heatmap_rmse_grid_spx_2023_1day_quote_free.png}
+\caption{Per-model RMSE (\$) across moneyness and maturity buckets for the
+1-day-aligned quote-free benchmark (shared log colour scale).}
+\label{fig:heatmap_rmse_grid_quote_free}
+\end{figure}
+
+\section{Reproduction and Critique of Milyushkov (2025)}

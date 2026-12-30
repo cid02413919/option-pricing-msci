@@ -1,0 +1,4 @@
+Model,RMSE ($),MdAE ($),MAPE (%),Train s,Pred s
+Heston (calibrated on previous day),16.171005,2.732447,18.110816,191.251611,4.468806
+Heston PINN (pure physics),112.573722,84.615669,2557.757226,295.071157,0.661928
+Heston PINN (hybrid data + PDE),28.161289,8.367738,346.626536,2874.465431,0.656932

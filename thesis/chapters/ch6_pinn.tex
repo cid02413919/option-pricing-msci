@@ -1,0 +1,439 @@
+\chapter{Physics-Informed Neural Networks}
+\label{ch:pinn}
+
+Purely data-driven neural networks interpolate observed option quotes without knowing
+the no-arbitrage laws governing how option prices must behave across spot, variance,
+and time. Following \citet{raissi2019} and \citet{hainaut2024}, this chapter develops
+and benchmarks three Physics-Informed Neural Networks (PINNs) on the exact same
+1-day-lagged SPX 2023 protocol as Chapter~\ref{ch:ml}: (i)~a pure-physics
+Black--Scholes PINN sanity check; (ii)~a general Heston pure-physics PINN trained once
+on synthetic points; and (iii)~a quote-free Heston hybrid PINN combining expanding
+historical market data with a PDE guardrail.
+
+\section{PDE Residual Formulation and Collocation Sampling}
+\label{sec:pinn_formulation}
+
+\paragraph{Dimensionless scaling and architecture.}
+On the S\&P~500 index ($S \approx 4{,}000\text{--}4{,}800$), raw price derivatives
+contain factors of $S^2 \approx 2 \times 10^7$, which severely destabilise gradient
+descent. Exploiting first-degree homogeneity of European calls in $(S, K)$, we switch
+to dimensionless log-moneyness $x = \ln(S/K)$, time to expiry $\tau = T - t$, and
+normalised call price $u = V_{\text{call}}/K$. Puts follow immediately from exact
+put--call parity, $P = C - S e^{-q\tau} + K e^{-r\tau}$, guaranteeing parity by
+construction.
+
+All three PINNs share the \emph{exact same} $128\text{--}128\text{--}64$ \texttt{SiLU}
+backbone used by MLP, LSTM, and GAN in Section~\ref{sec:ml_unified_benchmark}. Smooth
+\texttt{SiLU} activations are essential rather than optional: standard \texttt{ReLU}
+is piecewise linear, so its second derivative vanishes everywhere and the diffusion
+terms of the pricing PDE disappear identically. Inputs are linearly scaled to
+$[-1, 1]$ inside \texttt{forward()} so hidden layers remain well-conditioned while
+PyTorch automatic differentiation (\texttt{autograd}) returns exact derivatives with
+respect to physical $(x, v, \tau)$.
+
+Using backward time $\tau = T - t$ ($\partial_t = -\partial_\tau$), the
+dimensionless Black--Scholes \citep{blackscholes1973} and log-price Heston
+\citep{heston1993} PDE residuals are
+\begin{align}
+    \mathcal{R}_{\text{BS}}(u)
+        &= u_\tau - \tfrac{1}{2}\sigma^2 u_{xx}
+           - \bigl(r - q - \tfrac{1}{2}\sigma^2\bigr) u_x + r u,
+           \label{eq:pinn_bs_pde} \\
+    \mathcal{R}_{\text{Heston}}(u)
+        &= u_\tau - \tfrac{1}{2}v u_{xx} - \rho\xi v u_{xv}
+           - \tfrac{1}{2}\xi^2 v u_{vv}
+           - \bigl(r - q - \tfrac{1}{2}v\bigr) u_x
+           - \kappa(\theta - v) u_v + r u.
+           \label{eq:pinn_heston_pde}
+\end{align}
+Both satisfy the expiry condition $u\vert_{\tau=0} = \max(e^x - 1, 0)$ and far-field
+call asymptotes $u \to 0$ as $x \to -\infty$ and $u \to e^{x - q\tau} - e^{-r\tau}$
+as $x \to +\infty$. No artificial Dirichlet boundary is imposed at $v = 0$, because
+the variance diffusion terms vanish there and the PDE reduces naturally to a
+first-order drift condition.
+
+\paragraph{Why random collocation outperforms sparse market quotes.}
+Market quotes cluster around traded strikes and weekly/monthly expiries, leaving large
+empty gaps where an unconstrained neural network can drift or violate convexity. By
+evaluating \eqref{eq:pinn_bs_pde}--\eqref{eq:pinn_heston_pde} at freshly drawn random
+synthetic \emph{collocation points} at every training step, the PDE acts as a
+mesh-free regulariser across the entire domain---at zero market-data cost.
+
+\paragraph{From naive baseline (v1) to intrinsic + time-value decomposition (v2).}
+An initial textbook baseline (\emph{v1 naive}: raw $V/K$ output with a trailing
+\texttt{Softplus} and purely uniform random collocation) exposed two structural
+problems:
+\begin{enumerate}
+    \item Deep in-the-money calls push $V/K$ above $5.0$ while at-the-money (ATM)
+    options sit near $0.01\text{--}0.05$ ($100\times$ smaller). Fitting the entire
+    raw price caused the network to spend capacity on the large linear payoff ramp and
+    bridge smoothly straight across the sharp $S = K$ kink at $\tau = 0$.
+    \item Clipping $x = \ln(S/K)$ at $1.8$ inside the input matrix while evaluating
+    put--call parity with unclipped $S$ created phantom errors on ultra-deep tail puts
+    ($K < \$745$), distorting Hybrid validation RMSE (\$69--\$141) and preventing early
+    stopping.
+\end{enumerate}
+In \emph{v2}, we decompose the normalised call price into a smooth model-free
+discounted forward intrinsic baseline (using \emph{zero} volatility information and
+unclipped $x, \tau, r, q$) plus a localised neural time-value term:
+\begin{equation}
+    u(z) = \underbrace{e^{-r\tau}\!\left[\exp\!\bigl(\tfrac{1}{8}\ln(1 + e^{8m})\bigr) - 1\right]}_{\text{smooth intrinsic payoff } (C^\infty)}
+           + \operatorname{sech}(1.5 m)\,w_\vartheta(z),
+    \qquad m = x + (r - q)\tau.
+    \label{eq:pinn_tv_decomp}
+\end{equation}
+Inputs to $w_\vartheta$ are smoothly bounded via $1.5\tanh(\tilde{z}/1.5)$ so extreme
+wings never explode, and the output head is initialised small so training begins on
+the exact intrinsic curve. Half of every collocation batch remains uniform across the
+box ($x \in [-1.2, 1.2]$, $v, \theta \in [10^{-3}, 0.25]$, $\tau \in [10^{-4}, 3.10]$,
+$r \in [0, 0.07]$, $q \in [0, 0.04]$, $\kappa \in [0.05, 20]$, $\xi \in [0.05, 2.50]$,
+$\rho \in [-0.999, 0.05]$), while the other half concentrates near the ATM kink
+($x \sim \mathcal{N}(0, 0.20^2)$, $\tau \propto U^2$), sampling uniformly in
+\emph{volatility} ($\sqrt{v}, \sqrt{\theta}$) so typical 10--25\% SPX regimes are not
+starved by rare high-variance corners. All 44 Tuesdays' cached Heston parameters lie
+strictly inside this box.
+
+\section{Black--Scholes PINN Sanity Check}
+\label{sec:pinn_bs_sanity}
+
+Before tackling the nine-dimensional Heston problem, Model~1 solves the 2D
+Black--Scholes PDE \eqref{eq:pinn_bs_pde} with fixed $\sigma = 0.20$, $r = 0.05$,
+$q = 0.015$ using \emph{zero} market quotes, and is verified against the exact
+analytical formula (\texttt{bs\_funcs.black\_scholes\_call}), Delta
+($\Delta = e^{-q\tau}\Phi(d_1)$), and Gamma
+($\Gamma = e^{-q\tau}\phi(d_1)/(S\sigma\sqrt{\tau})$) over $K = \$100$,
+$S \in [\$70, \$130]$, and $\tau \in \{0.10, 0.25, 0.50, 1.00, 2.00\}$\,yr. Autograd
+Greeks follow directly from the log-moneyness chain rule:
+$\Delta_C = (K/S)\,u_x$ and $\Gamma = (K/S^2)(u_{xx} - u_x)$.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Black--Scholes PINN pure-physics sanity check (zero market quotes;
+$\sigma = 0.20$, $r = 0.05$, $q = 0.015$, $K = \$100$). All quantities are evaluated
+across $S/K \in [0.70, 1.30]$ and $\tau \in [0.10, 2.00]$\,yr.}
+\label{tab:pinn_bs_sanity}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Version & Rel.\ $L_2$ (\%) & MAPE\textsuperscript{a} (\%) & RMSE (\$) & $\Delta$ MAE & $\Gamma$ MAE & Train (s) \\
+\midrule
+v1 Naive ($3{,}000$ Adam)                 & 3.897 & 14.10 & 0.592 & 0.04136 & 0.005290 & 111.28 \\
+v2 Time-Value ($2{,}500$ Adam + $100$ L-BFGS) & \textbf{0.413} & \textbf{1.35} & \textbf{0.063} & \textbf{0.00552} & \textbf{0.001089} & \textbf{76.95} \\
+\bottomrule
+\multicolumn{7}{@{}l@{}}{\scriptsize \textsuperscript{a}Computed over contracts with analytical call price $C_{\text{BS}} \ge \$0.50$ ($0.5\%$ of strike).}
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{pinn_bs_sanity.png}
+\caption{Black--Scholes PINN v2 sanity check (zero market quotes; relative $L_2$ error
+$0.413\%$). Dashed PINN curves track exact analytical call prices (left), autograd
+Delta (middle), and autograd Gamma (right) smoothly across both short and long
+maturities, including the sharp $\tau = 0.10$\,yr Gamma peak.}
+\label{fig:pinn_bs_sanity}
+\end{figure}
+
+Table~\ref{tab:pinn_bs_sanity} and Figure~\ref{fig:pinn_bs_sanity} confirm the
+efficacy of the v2 formulation. While naive v1 rounded off the short-dated Gamma peak
+($3.897\%$ relative $L_2$ error), adding the intrinsic--time-value split, kink-focused
+sampling, and a classic 100-step \texttt{L-BFGS} polish \citep{raissi2019} reduced
+price error nearly tenfold to \textbf{0.413\%} relative $L_2$ (\$0.063 RMSE on
+$K = \$100$), Delta MAE to $0.00552$, and Gamma MAE to $0.001089$ in $76.95$\,s---comfortably
+passing the $<1\%$ validation gate before extending to Heston.
+
+\section{Heston PINN: Pure-Physics vs.\ Hybrid Training}
+\label{sec:pinn_heston_benchmark}
+
+\paragraph{Data timeline and quote-free design.}
+Both Heston PINNs are evaluated on the exact Round~2 SPX 2023 dataset
+($702{,}009$ weekly Wednesday calls and puts across $44$ dates, 2023-03-01 to
+2023-12-27; identical 1-trading-day lag from Tuesday close to Wednesday close):
+\begin{itemize}
+    \item \textbf{Heston Pure-Physics PINN (Model~2):} Trained \emph{once} on
+    synthetic collocation points ($6{,}000$ Adam steps; weights
+    $\lambda_{\text{payoff}}=20, \lambda_{\text{bc}}=2, \lambda_{\text{pde}}=1$) with
+    \emph{zero} market quotes or dates. At test time, Tuesday's cached five Heston
+    parameters $(v_0, \kappa, \theta, \xi, \rho)$ and Wednesday's contract geometry
+    $(S, K, \tau, r, q)$ are passed straight into the network with zero retraining.
+    \item \textbf{Heston Hybrid PINN (Model~3):} Initialised \emph{from scratch} at
+    each of the 10 expanding monthly walk-forward windows (January--February initial
+    pool, zero warm-start from Model~2) to stay strictly on a level playing field with
+    MLP, LSTM, and GAN. Following \citet{christoffersen2004}, the market data loss is
+    exact dollar MSE rescaled by $S_{\text{ref}} = 4{,}000$,
+    $\mathcal{L}_{\text{data}} = \operatorname{mean}\bigl(((\hat{V}_i - V_i^{\text{mkt}})/S_{\text{ref}})^2\bigr)$,
+    applied differentiably to both calls and parity-implied puts, combined with the
+    physics guardrail
+    ($\lambda_{\text{data}}=100, \lambda_{\text{payoff}}=10, \lambda_{\text{bc}}=1, \lambda_{\text{pde}}=0.05$).
+    Early stopping monitors validation dollar MSE on the latest 15\% of training dates
+    (max 35 epochs, patience 6, batch size $4{,}096$).
+\end{itemize}
+We intentionally focus on the \emph{quote-free} regime (no option-specific
+$\sigma_{\text{lag}}$ at test time) because Tuesday's five Heston parameters already
+compress the previous day's smile, and when $\sigma_{\text{lag}}$ is available,
+zero-training \texttt{BS-Lag} already attains \$3.188 RMSE. Crucially, because Hybrid
+trains only on \emph{earlier months'} liquid quotes and requires no
+$\sigma_{\text{lag}}$ at inference, it still prices newly listed or illiquid
+contracts. A residual PINN predicting small PDE-regularised adjustments on top of
+\texttt{BS-Lag} remains an attractive future extension.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\caption{Quote-free SPX 2023 accuracy and cumulative wall-clock runtime overlaying
+v1 (naive) and v2 (time-value) Heston PINNs onto the Round~2 benchmark ($702{,}009$
+weekly Wednesday calls and puts across $44$ days, 1-day lag: Tuesday close to
+Wednesday close). \texttt{BS-Lag} is shown for reference only.}
+\label{tab:pinn_spx_2023_benchmark}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & RMSE (\$) & MdAE (\$) & MAPE (\%) & Train (s) & Pred (s) \\
+\midrule
+BS hist.\ vol (60d ZM)               & 35.778 & 8.767 & 40.48 &   0.02 & 0.219 \\
+BS VIX                               & 27.614 & 9.173 & 56.96 &   0.00 & 0.205 \\
+BS lagged IV (1-day; needs quote)    &  3.188 & 1.216 &  6.90 &   0.00 & 0.215 \\
+Heston FFT (1-day calib.)            & 16.171 & 2.732 & 18.11 & 191.25 & 4.047 \\
+\midrule
+Random Forest (quote-free)           &  9.463 & 2.448 & 24.07 & 248.74 & 1.942 \\
+HistGBM (quote-free)                 &  9.415 & 2.234 & 17.85 &  59.61 & 4.137 \\
+MLP (quote-free)                     & 15.438 & 3.732 & 58.03 & 183.86 & 0.667 \\
+LSTM (quote-free)                    & 14.899 & 3.199 & 26.94 & 439.13 & 2.952 \\
+GAN (Gen.--Assessor, quote-free)     & 12.563 & 2.932 & 49.33 & 399.66 & 0.695 \\
+\midrule
+Heston PINN pure physics (v1 naive)  & 112.574 & 84.616 & 2557.76 &  295.07 & 0.662 \\
+Heston PINN hybrid (v1 naive)        &  28.161 &  8.368 &  346.63 & 2874.47 & 0.657 \\
+\textbf{Heston PINN pure physics (v2)} & \textbf{21.145} & \textbf{7.057} & \textbf{51.95} & \textbf{310.98} & \textbf{0.540} \\
+\textbf{Heston PINN hybrid data + PDE (v2)} & \textbf{15.352} & \textbf{4.100} & \textbf{66.50} & \textbf{820.40} & \textbf{0.549} \\
+\bottomrule
+\multicolumn{6}{@{}l@{}}{\scriptsize All neural timings exclude downloads and cache I/O \verify{insert CPU/RAM specs}. Hybrid v2 early-stopped at mean $28.6$ epochs (range $18\text{--}35$).}
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:pinn_spx_2023_benchmark} shows dramatic gains from the v2
+formulation. The pure-physics Heston PINN fell more than fivefold from \$112.574 to
+\textbf{\$21.145 RMSE} (\$7.057 MdAE, 51.95\% MAPE), closely shadowing Heston FFT
+with a direct solver discrepancy of \$13.897 RMSE (\$4.751 MdAE) across all
+$702{,}009$ quotes (\$15.017 RMSE, \$5.861 MdAE inside the
+$K/S \in [0.8, 1.2]$, $7\text{--}365$\,day core, $n = 487{,}500$) while pricing the
+entire test year in \textbf{0.540\,s} ($7.5\times$ faster than Heston FFT). Meanwhile,
+the quote-free hybrid Heston PINN improved from \$28.161 to \textbf{\$15.352 RMSE}
+(\$4.100 MdAE, 66.50\% MAPE; monthly test RMSE \$12.16--\$15.01 in August--December
+2023)---beating both daily-calibrated Heston (\$16.171) and the unconstrained
+quote-free MLP (\$15.438)---while cutting CPU training time $3.5\times$ (from
+$2{,}874.47$\,s to $820.40$\,s) and pricing at \textbf{0.549\,s} ($7.4\times$ faster
+than Heston FFT).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{heatmap_winner_spx_2023_1day_quote_free_with_pinn.png}
+\caption{SPX 2023 winning-model regime map including v2 Heston PINNs (left: all 11
+models; right: excluding \texttt{BS-Lag}). \texttt{PINN-Pure} wins 2 cells outright
+even against \texttt{BS-Lag} (short-dated far-upside calls) and 4 cells among
+quote-free models; \texttt{PINN-Hyb} wins the large $365\text{--}730$\,day downside
+put bucket ($K/S \in [0.8, 0.9]$, $n = 4{,}314$) at \$11.87.}
+\label{fig:heatmap_winner_with_pinn}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{heatmap_rmse_grid_spx_2023_1day_quote_free_with_pinn.png}
+\caption{Per-model RMSE (\$) across all 64 moneyness $\times$ maturity cells for the
+1-day-aligned quote-free benchmark with v2 Heston PINNs (shared log colour scale).}
+\label{fig:heatmap_rmse_grid_with_pinn}
+\end{figure}
+
+Figures~\ref{fig:heatmap_winner_with_pinn} and~\ref{fig:heatmap_rmse_grid_with_pinn}
+reveal where PDE regularisation adds genuine value. Across all 11 models,
+\texttt{PINN-Pure} wins \textbf{2 cells outright}---even beating \texttt{BS-Lag}---on
+short-dated far-upside calls ($K/S \in [1.2, 1.5]$, $0\text{--}7$\,d: \$2.63 vs.\
+\$3.25, $n=170$; $7\text{--}15$\,d: \$1.62 vs.\ \$1.72, $n=59$). Excluding
+\texttt{BS-Lag} (10 quote-free models), PINNs claim \textbf{5 of 64 cells}:
+\texttt{PINN-Pure} adds two long-dated near-ATM LEAPS buckets ($K/S \in [0.95, 1.00]$,
+$180\text{--}365$\,d at \$11.93 vs.\ Heston \$12.15, $n=6{,}218$; $365\text{--}730$\,d
+at \$16.12 vs.\ RF \$17.12 and Heston \$22.25, $n=2{,}152$), while \texttt{PINN-Hyb}
+wins the large $365\text{--}730$\,d downside-skew bucket ($K/S \in [0.80, 0.90]$,
+$n=4{,}314$) at \textbf{\$11.87}---beating HistGBM (\$12.32), RF (\$13.16), MLP
+(\$13.24), and slashing Heston's error (\$24.63) by more than half. Across the entire
+downside put wing ($K/S \in [0.5, 0.9]$), the hybrid PINN avoids both component
+failure modes: its PDE structure stabilises short expiries ($0\text{--}30$\,d:
+\$1.61--\$3.53 vs.\ quote-free MLP \$8.00--\$13.22), while historical market quotes
+correct rigid Heston at long expiries ($180\text{--}730$\,d: \$5.66--\$11.87 vs.\
+Heston \$10.55--\$24.63).
+
+\subsection{Strict Matched-Information Ablation: Isolating the PDE Guardrail}
+\label{sec:pinn_matched_ablation}
+
+A critical fairness check arises from Table~\ref{tab:pinn_spx_scoreboard}: in the
+base quote-free benchmark, the ML models saw two Tuesday market-level features
+(\texttt{atm\_iv\_lag} and \texttt{spot\_ret}) without Tuesday's five Heston
+parameters, whereas the Heston PINNs saw Tuesday's five Heston parameters without
+\texttt{atm\_iv\_lag} or \texttt{spot\_ret}. To test both (i)~whether daily-calibrated
+Heston retained its 33 calm-middle cells solely due to an information advantage, and
+(ii)~whether the Heston PDE residual genuinely outperforms an unconstrained neural
+network on \emph{identical} inputs, we conduct a strict matched-information ablation
+(\texttt{source/ML\_models/ablation\_heston\_features.py}) across the exact same
+$702{,}009$ SPX 2023 quotes and 10 expanding monthly retrains (zero \texttt{iv\_lag}).
+Every quote-free ML architecture (\texttt{RF+}, \texttt{GBM+}, \texttt{MLP+},
+\texttt{LSTM+}, \texttt{GAN+}) receives Tuesday's five Heston parameters in addition
+to the base eight features (13 inputs), while \texttt{PINN-Hyb+} receives
+\texttt{atm\_iv\_lag} and \texttt{spot\_ret} alongside the nine Heston inputs (11
+inputs, identical $128\text{--}128\text{--}64$ SiLU backbone and PDE guardrail). As a
+zero-calibration control, \texttt{GBM+Surf} augments base \texttt{GBM} with two
+directly observed Tuesday surface statistics---term-structure slope (6-month minus
+1-month ATM IV, $[-0.0081, 0.0292]$) and market skew (OTM put minus OTM call IV,
+$[0.0637, 0.1210]$)---requiring $0$\,s of Heston calibration.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Strict matched-information quote-free ablation on SPX 2023 ($702{,}009$
+quotes, 44 Wednesdays, 1-day lag, zero \texttt{iv\_lag}). Calm Middle denotes
+$K/S \in [0.90, 1.20]$, $7\text{--}365$\,d ($n = 377{,}294$); Wings covers all
+remaining cells ($n = 324{,}715$). Cell wins count victories across the 64 quote-free
+moneyness $\times$ maturity buckets.}
+\label{tab:pinn_matched_ablation}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Model (Base $\to$ Matched Info) & RMSE (\$) & MdAE (\$) & MAPE (\%) & Middle (\$) & Wings (\$) & Wins & Train (s) \\
+\midrule
+Heston FFT (1-day calib)            & 16.171 & 2.732 & 18.11 & \textbf{5.521} & 23.020 & 33 $\to$ \textbf{32} & 191.25 \\
+\texttt{GBM+Surf} (free slope/skew) &  9.631 & 2.255 & 17.76 & 8.698 & 10.614 & --- & 116.70 \\
+\midrule
+\texttt{RF} $\to$ \textbf{\texttt{RF+}}     & 9.463 $\to$ \textbf{8.967} & 2.382 & 27.03 & 8.568 & \textbf{9.410} &  3 $\to$  9 & 320.02 \\
+\texttt{GBM} $\to$ \textbf{\texttt{GBM+}}   & 9.415 $\to$ 9.125 & \textbf{2.202} & \textbf{16.74} & 8.490 &  9.811 & 22 $\to$ 12 &  61.18 \\
+\texttt{MLP} $\to$ \texttt{MLP+}            & 15.438 $\to$ 16.267 & 3.159 & 42.35 & 16.516 & 15.973 &  1 $\to$  0 & 246.31 \\
+\texttt{LSTM} $\to$ \textbf{\texttt{LSTM+}} & 14.899 $\to$ 11.008 & 2.917 & 29.21 &  9.798 & 12.264 &  0 $\to$  0 & 1220.21 \\
+\texttt{GAN} $\to$ \texttt{GAN+}            & 12.563 $\to$ 16.186 & 3.810 & 83.14 & 15.438 & 17.013 &  0 $\to$  1 & 527.31 \\
+\texttt{PINN-Pure} (zero quotes)            & 21.145 & 7.057 & 51.95 & --- & --- &  4 $\to$  3 & 310.98 \\
+\texttt{PINN-Hyb} $\to$ \textbf{\texttt{PINN-Hyb+}} & 15.352 $\to$ \textbf{14.244} & 3.585 & 64.89 & \textbf{8.772} & 18.687 &  1 $\to$ \textbf{7} & 1975.62 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{heatmap_ablation_heston_features_spx_2023.png}
+\caption{Quote-free SPX 2023 winning-model regime map before (left, separate inputs)
+and after (right, strict matched information across all ML models and
+\texttt{PINN-Hyb+}). Equalising inputs leaves Heston intact in the calm middle
+(32 cells) while \texttt{PINN-Hyb+} sweeps a contiguous 7-cell block of long-dated
+LEAPS ($180\text{--}730$\,d, $K/S \in [0.80, 1.05]$, $35{,}432$ quotes), producing a
+clean four-zone specialist map.}
+\label{fig:heatmap_ablation_matched}
+\end{figure}
+
+Table~\ref{tab:pinn_matched_ablation} and Figure~\ref{fig:heatmap_ablation_matched}
+(with full per-model grids saved in
+\texttt{figures/heatmap\_ablation\_rmse\_grid\_spx\_2023.png}) yield three decisive
+scientific conclusions:
+\begin{enumerate}
+    \item \emph{Exact physics still beats empirical learning in the calm middle.}
+    Even with identical Tuesday Heston knobs, Heston FFT retains 32 of 64 cells and a
+    \$5.521 calm-middle RMSE versus \$8.490 for \texttt{GBM+} and \$8.568 for
+    \texttt{RF+}. Because all $\sim 16{,}000$ quotes on a trading day share the same
+    five calibrated parameters, empirical learners only observe $\sim 8\text{--}44$
+    unique historical Tuesdays across 2023---too few distinct parameter vectors to
+    reconstruct the exact nine-dimensional Heston pricing operator purely from data.
+    \item \emph{Controlled proof of PDE regularisation against date-level
+    overfitting.} Adding Tuesday's five noisy date-level Heston knobs improved tree
+    ensembles (\texttt{RF+} set a new quote-free record of \textbf{\$8.967 RMSE};
+    \texttt{GBM+} achieved the lowest quote-free MdAE of \textbf{\$2.202} and MAPE of
+    \textbf{16.74\%}, outperforming \texttt{GBM+Surf}'s \$9.631) and dramatically
+    helped \texttt{LSTM+} (\$-3.89 / $-26.1\%$ to \textbf{\$11.008 RMSE}, whose
+    5-week rolling window smooths single-day calibration jitter). By contrast,
+    single-day unconstrained neural networks \emph{degraded}: \texttt{MLP+} rose from
+    \$15.438 to \$16.267 (calm middle \$16.516) and \texttt{GAN+} rose from \$12.563
+    to \$16.186 (calm middle \$15.438). On the \emph{same} $128\text{--}128\text{--}64$
+    SiLU backbone and matched inputs, \texttt{PINN-Hyb+} instead \emph{improved} to
+    \textbf{\$14.244 RMSE} (monthly test RMSE down to \$11.80 in November 2023) and
+    \textbf{\$8.772} in the calm middle---nearly $2\times$ tighter than \texttt{MLP+}
+    and \texttt{GAN+}---isolating the Heston PDE residual as a genuine structural
+    guardrail.
+    \item \emph{A clean four-zone specialist regime map.} With matched inputs, PINNs
+    double their quote-free regime victories from 5 to \textbf{10 of 64 cells}:
+    \texttt{PINN-Hyb+} captures an entire contiguous 7-cell block of long-dated LEAPS
+    ($180\text{--}730$\,d, $K/S \in [0.80, 1.05]$, $n = 35{,}432$ quotes) at
+    \$7.41--\$16.02 (slashing Heston's \$12.15--\$24.75 and \texttt{MLP+}'s
+    \$14.20--\$34.98), while \texttt{PINN-Pure} retains all three short-dated
+    far-upside call buckets ($K/S \in [1.2, 1.5]$, $0\text{--}30$\,d). The market
+    thus partitions into four non-overlapping regimes---Heston in the calm middle (32
+    cells), \texttt{GBM+}/\texttt{RF+} in short/medium downside skew and $0\text{--}7$\,d
+    contracts (21 cells), \texttt{PINN-Hyb+} in long-dated LEAPS (7 cells), and
+    \texttt{PINN-Pure}/\texttt{GAN+} in short-dated far-upside tails (4 cells)---directly
+    motivating the adaptive model selector discussed in Chapter~\ref{ch:discussion}.
+\end{enumerate}
+
+\section{Unquoted Contracts, Greeks Smoothness, and Structural Utility}
+\label{sec:pinn_greeks}
+
+To verify quote-free pricing directly on contracts where \texttt{BS-Lag} cannot
+operate, Table~\ref{tab:pinn_unquoted_tuesday} isolates the $30{,}895$ Wednesday SPX
+quotes across the 44 test dates that had \emph{no} Tuesday quote
+(\texttt{price\_lagged\_iv = NaN}). Both v2 PINNs deliver usable prices without any
+contract-specific lagged IV, cutting v1 errors by roughly $3\times$ (Hybrid) to
+$11\times$ (Pure-Physics), though daily-calibrated Heston FFT remains tightest on
+this largely short-dated/near-the-money newly listed slice (\$4.172 RMSE).
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Supplemental quote-free evaluation on the $30{,}895$ Wednesday SPX 2023
+contracts with no Tuesday quote (where \texttt{BS-Lag} produces \texttt{NaN}),
+comparing v1/v2 PINNs and all matched-information models.}
+\label{tab:pinn_unquoted_tuesday}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Model & RMSE (\$) & MdAE (\$) & MAPE (\%) \\
+\midrule
+Heston FFT (calibrated on Tuesday)          & \textbf{4.172} & 1.679 & \textbf{9.43} \\
+\texttt{GBM+} (matched info: +5 Heston knobs) & 4.519 & \textbf{1.327} & 14.15 \\
+\texttt{GBM+Surf} (free Tue slope/skew)     & 4.807 & 1.386 & 16.67 \\
+\texttt{LSTM+} (matched info: +5 Heston knobs) & 5.405 & 1.715 & 15.35 \\
+\texttt{RF+} (matched info: +5 Heston knobs) & 5.546 & 1.359 & 54.18 \\
+\texttt{PINN-Hyb+} (matched info: +\texttt{atm\_iv}, \texttt{ret}) & 5.699 & 2.165 & 82.70 \\
+Heston PINN hybrid (v1 $\to$ v2)            &  20.151 $\to$  6.459 &   5.806 $\to$ 2.249 &  347.80 $\to$ 65.63 \\
+\texttt{MLP+} (matched info: +5 Heston knobs) & 9.997 & 1.813 & 30.97 \\
+Heston PINN pure physics (v1 $\to$ v2)      & 114.890 $\to$ 10.062 & 100.338 $\to$ 2.839 & 3562.60 $\to$ 25.48 \\
+\texttt{GAN+} (matched info: +5 Heston knobs) & 12.865 & 1.830 & 55.61 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{pinn_heston_greeks.png}
+\caption{Heston Greeks smoothness comparison on 2023-08-02 (Tuesday 2023-08-01
+parameters: $v_0=0.0116, \kappa=7.09, \theta=0.0329, \xi=1.40, \rho=-0.64$;
+$K=\$4{,}515, \tau=14$\,d). Exact quadrature (\texttt{upper\_limit=1500}) is shown
+against single-grid Carr--Madan FFT finite differences ($h=\$8$, exposing discrete
+strike-grid Gamma spikes) and smooth PyTorch \texttt{autograd} Greeks from v2
+Pure-Physics and pre-August Hybrid PINNs.}
+\label{fig:pinn_heston_greeks}
+\end{figure}
+
+Figure~\ref{fig:pinn_heston_greeks} illustrates why model structure matters beyond
+headline dollar RMSE. When computing Gamma via central finite differences ($h = \$8$)
+on a single Carr--Madan FFT strike grid, linear interpolation between discrete
+log-strike knots produces violent picket-fence spikes jumping between $0.000$ and
+$0.0139$---nearly double the exact quadrature peak ($0.0072$). By contrast, both
+PINNs return completely smooth, continuous Delta and Gamma instantaneously via exact
+\texttt{autograd}. Two honest limitations are also visible on this challenging
+14-day slice: (i)~solving the full 9D Heston parameter space with a compact
+$128\text{--}128\text{--}64$ network broadens the sharp ATM Gamma peak relative to
+exact quadrature ($\sim 0.0025$ vs.\ $0.0072$, unlike the 2D BS PINN in
+Figure~\ref{fig:pinn_bs_sanity}); and (ii)~before inference-time \$0 no-arbitrage
+clipping, the unconstrained Hybrid time-value head dips slightly negative
+($\approx -\$31$ to $-\$40$ for $S/K < 0.96$) because real short-dated SPX upside calls
+trade below Tuesday's symmetric Heston fit.
+
+Taken together, these results explain why Heston and Heston-informed PINNs remain
+indispensable even though \texttt{BS-Lag} (\$3.188) and quote-free tree ensembles
+(base HistGBM \$9.415; matched-info \texttt{RF+}/\texttt{GBM+} \$8.967/\$9.125)
+lead overall RMSE on liquid SPX quotes: (1)~\emph{smooth hedging Greeks} (tree
+ensembles are piecewise-constant step functions with unusable derivatives, and FFT
+grid finite differences spike in Gamma, whereas PINNs provide instant smooth
+\texttt{autograd} sensitivities); (2)~\emph{pricing new, illiquid, OTC, or exotic
+contracts} where no lagged quote exists; and (3)~\emph{crash and scenario
+stress-testing} in which spot and volatility move together ($\rho < 0$) rather than
+assuming frozen implied volatility.

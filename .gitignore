@@ -3,3 +3,7 @@ source/data/cache_*
 
 # Trained ML models
 source/ML_models/saved/
+
+# Python bytecode caches
+__pycache__/
+*.pyc

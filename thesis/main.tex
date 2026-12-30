@@ -1,0 +1,95 @@
+% =============================================================================
+% thesis/main.tex — Master document for MSci Dissertation
+% In Overleaf: Menu -> Settings (gear icon) -> Main document -> thesis/main.tex
+% Compiler: pdfLaTeX (default)
+% =============================================================================
+\documentclass[11pt, a4paper, oneside]{report}
+
+\usepackage{xcolor}
+\usepackage{soul}
+
+
+
+\input{preamble}
+
+\begin{document}
+
+% -----------------------------------------------------------------------------
+% Title Page
+% -----------------------------------------------------------------------------
+\begin{titlepage}
+    \centering
+    \vspace*{1.5cm}
+    {\Large\textsc{Imperial College London}\\[0.3cm]
+    Department of Physics \par}
+    \vspace{2.5cm}
+    {\Huge\bfseries Comparing and Adaptively Selecting\\Between Option Pricing Approaches \par}
+    \vspace{0.8cm}
+    {\Large Classical, Machine Learning, and Physics-Informed Methods \par}
+    \vspace{2.5cm}
+    {\large\textbf{Alex Matijasevich}\\[0.2cm]
+    {\normalsize (Joint project partner: Kai Rogers)}\\[0.4cm]
+    Supervisor: Professor Dimitri Vvedensky \par}
+    \vfill
+    {\large MSci Project Dissertation\\[0.2cm]
+    \today \par}
+\end{titlepage}
+
+% -----------------------------------------------------------------------------
+% Front Matter
+% -----------------------------------------------------------------------------
+\pagenumbering{roman}
+
+\begin{abstract}
+    \todo{Write 200--300 word abstract once all experimental results (classical,
+    ML, Rough Heston, and PINNs) are finalised.}
+\end{abstract}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\chapter*{Notation}
+\addcontentsline{toc}{chapter}{Notation}
+\begin{table}[h]
+    \centering
+    \begin{tabular}{@{}ll@{}}
+        \toprule
+        Symbol & Meaning \\
+        \midrule
+        $S_t, K$ & Underlying spot price at time $t$ and strike price \\
+        $T, \tau = T - t$ & Expiry date and time to maturity (years) \\
+        $r, q$ & Continuously compounded risk-free rate and dividend yield \\
+        $F = S_t e^{(r-q)\tau}$ & Forward price \\
+        $\sigma$ & Constant Black--Scholes volatility (or implied volatility) \\
+        $v_t, v_0$ & Instantaneous and initial variance under Heston ($v_t = \sigma_t^2$) \\
+        $\kappa, \theta$ & Variance mean-reversion speed and long-run mean variance \\
+        $\xi$ & Volatility of variance (denoted \texttt{sigma\_v} in code) \\
+        $\rho$ & Correlation between asset and variance Brownian motions \\
+        $H$ & Hurst exponent in Rough Heston ($0 < H < 0.5$) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+% Main Chapters (~35 pages target)
+% -----------------------------------------------------------------------------
+\cleardoublepage
+\pagenumbering{arabic}
+
+\input{chapters/ch1_intro}
+\input{chapters/ch2_background}
+\input{chapters/ch3_methodology}
+\input{chapters/ch4_classical}
+\input{chapters/ch5_ml}
+\input{chapters/ch6_pinn}
+\input{chapters/ch7_discussion}
+
+% -----------------------------------------------------------------------------
+% Bibliography
+% -----------------------------------------------------------------------------
+\cleardoublepage
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}

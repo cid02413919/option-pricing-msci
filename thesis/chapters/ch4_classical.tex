@@ -1,0 +1,102 @@
+\chapter{Classical Models: Implementation and Results}
+\label{ch:classical}
+
+\todo{5--6 pages: BSM dividend correction, historical/GJR-GARCH/VIX/lagged-IV volatility inputs, Heston calibration and Feller penalty, SPX 2023 results across maturity/moneyness/price/time, 11 sector ETFs, and Rough Heston short-dated skew check.}
+
+\section{Black--Scholes--Merton and Volatility Estimators}
+\section{Heston Calibration and Pricing Results}
+\section{Lagged Implied Volatility and Its Circularity Limitation}
+\section{Sector ETF Comparison}
+\section{Rough Heston on Short-Dated Options}
+\label{sec:rough_heston}
+
+Because the standard Heston model \citep{heston1993} drives variance with ordinary
+Brownian motion ($H = 0.5$), its implied-volatility skew flattens as time to expiry
+$T \to 0$, leaving short-dated equity index smiles systematically too shallow.
+\citet{gatheral2018} showed empirically that log-volatility is far rougher than
+Brownian motion, with Hurst exponent $H \approx 0.1$, and \citet{eleuch2019}
+extended the Heston framework by replacing the standard mean-reversion kernel with a
+fractional power-law kernel of order $\alpha = H + \tfrac{1}{2}$, producing a
+characteristic function governed by a fractional Riccati integral equation rather than
+a closed-form ODE.
+
+To evaluate Rough Heston with strictly zero look-ahead, the Hurst exponent was first
+estimated from pre-2023 SPX daily returns (2021-12-31 to 2022-12-30; $252$ trading
+days) using the Gatheral--Jaisson--Rosenbaum structure-function estimator on 5-day
+rolling log realised volatility (lags $5$--$30$, avoiding overlapping-window smoothing
+bias). This yielded $H = 0.1197$ ($q=1$), with a $q=2$ scaling check of $H = 0.0818$
+--- closely matching the canonical $H \approx 0.10$ reported by
+\citet{gatheral2018}. By contrast, the same estimator applied to Markovian
+GJR-GARCH(1,1) conditional volatility returned $H = 0.4929$, reflecting exponential
+smoothing of shocks. Because the fractional Riccati solver is non-Markovian and stiff
+at high Carr--Madan Fourier frequencies, the numerical solver was vectorised across
+frequencies using an implicit quadratic Adams--Moulton step (Citardauq formula) with
+semigroup evaluation of $D(u,T) = \int_0^T F(u, h(s))\dd s$ and a frequency cutoff
+$v_{\max} = 400$ ($N_{\text{calib}} = 60$, $N_{\text{price}} = 100$).
+
+Standard Heston ($H=0.5$) and Rough Heston ($H = 0.1197$, fixed) were benchmarked
+head-to-head across six evenly spaced 2023 Wednesdays (2023-01-18, 2023-03-22,
+2023-05-24, 2023-08-02, 2023-10-04, and 2023-12-13; $30{,}647$ out-of-sample quotes
+with $K/S \in [0.85, 1.15]$). On each date, both models calibrated under an identical
+1-trading-day lag to the exact same five Tuesday expiries spanning $8$--$80$ days
+(short-dated target maturities plus a $60$--$90$\,day control).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\caption{Out-of-sample comparison of Standard Heston ($H = 0.5$) and Rough Heston
+($H = 0.1197$, estimated strictly pre-2023) across six 2023 SPX Wednesdays using an
+identical 1-trading-day calibration lag ($K/S \in [0.85, 1.15]$).}
+\label{tab:rough_vs_heston_spx_2023}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{Price RMSE (\$)} & \multicolumn{2}{c}{OTM IV RMSE (pts)} & \multicolumn{2}{c}{MdAE (\$)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+Maturity bucket & $N$ & Std & Rough & Chg.\ (\%) & Std & Rough & Std & Rough \\
+\midrule
+7--15\,d (short)   &  9{,}108 & 3.77 &  4.97 & $+31.7$ & 3.75 & \textbf{2.53} & 1.53 & 1.99 \\
+15--30\,d (short)  & 15{,}108 & 5.04 &  7.25 & $+43.8$ & 2.40 & \textbf{2.33} & 3.32 & 4.06 \\
+Short (7--30\,d)   & 24{,}216 & 4.60 &  6.48 & $+40.9$ & 2.99 & \textbf{2.41} & 2.55 & 3.13 \\
+Control (60--90\,d)&  6{,}431 & 8.11 & 11.18 & $+37.8$ & \textbf{1.15} & 1.71 & 5.48 & 6.61 \\
+\midrule
+All evaluated      & 30{,}647 & 5.53 &  7.71 & $+39.5$ & 2.71 & \textbf{2.28} & 2.97 & 3.85 \\
+\bottomrule
+\multicolumn{9}{@{}l@{}}{\scriptsize Total runtime across 6 dates: Standard Heston 4.90\,s (calib.\ 0.77\,s/day, price 2.19\,ms/expiry) vs.\ Rough Heston 39.11\,s (6.01\,s/day, 25.94\,ms/expiry; $8.0\times$ slower).}
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rough_vs_heston_spx_2023.png}
+\caption{SPX 2023 short-dated benchmark comparing Rough Heston ($H = 0.1197$) against
+Standard Heston ($H = 0.5$): (a)~representative 14-day OTM implied-volatility smile
+(2023-08-02), (b)~79-day medium-maturity control smile on the same date,
+(c)~aggregate out-of-sample price RMSE (with OTM IV RMSE in parentheses) by maturity,
+and (d)~mean wall-clock calibration and pricing cost per evaluation day.}
+\label{fig:rough_vs_heston_spx_2023}
+\end{figure}
+
+Table~\ref{tab:rough_vs_heston_spx_2023} and
+Figure~\ref{fig:rough_vs_heston_spx_2023} reveal an instructive split between
+implied-volatility smile shape and dollar pricing accuracy. On out-of-the-money
+implied volatility, Rough Heston confirms the theoretical prediction of
+\citet{gatheral2018}: it outperforms Standard Heston on short-dated (7--30\,d) OTM IV
+RMSE on five of the six test dates and reduces 7--15\,d IV error by $32.5\%$
+($2.53$ vs.\ $3.75$ vol points), visibly steepening the downside put skew in
+Panel~(a). However, Standard Heston achieves lower dollar RMSE in aggregate
+(\$4.60 vs.\ \$6.48 on 7--30\,d; \$8.11 vs.\ \$11.18 on 60--90\,d) and imposes an
+$8.0\times$ runtime penalty ($39.11$\,s vs.\ $4.90$\,s total). Panel~(a) diagnoses
+this divergence directly: under upward-sloping (contango) volatility term structures,
+the five-parameter constant-$v_0$ formulation forces $v_0$ artificially low (e.g.\
+$v_0 = 0.0052$ on 2023-08-02 and $0.0029$ on 2023-12-13) to reconcile the fast
+power-law reversion toward $\theta$, creating an ATM implied-volatility dip
+($K/S \in [1.00, 1.02]$) where vega is largest; under $1/\text{mid}$ relative
+calibration weighting, those ATM dollar errors outweigh the wing improvements.
+Consistent with this mechanism, on 2023-10-04---the sole date with a flat/slightly
+inverted term structure ($v_0 = 0.0357 \approx \theta = 0.0316$)---Rough Heston
+outperformed Standard Heston on every metric, lowering dollar RMSE by $23.5\%$ on
+7--30\,d (\$3.22 vs.\ \$4.21) and by $26.5\%$ on 60--90\,d (\$4.44 vs.\ \$6.04).
+Capturing Rough Heston's theoretical advantage consistently in dollar terms therefore
+requires replacing the scalar $v_0$ with a full forward-variance curve $\xi_0(t)$ and
+vega-aligned calibration weights.

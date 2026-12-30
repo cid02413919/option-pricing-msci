@@ -281,7 +281,8 @@ def predict_chain(df, method="residual", model=None, model_path=None):
             raise FileNotFoundError(f"Trained model not found at '{model_path}'. Train one first by running gbm.py.")
         model = joblib.load(model_path)
 
-    prepared = engineer_features(df, cp_filter="both")
+    # Tag original row indices because engineer_features drops rows and resets index
+    prepared = engineer_features(df.assign(_orig_idx=df.index), cp_filter="both")
     raw_pred = model.predict(prepared[FEATURES])
 
     if method == "price_over_S":
@@ -295,7 +296,7 @@ def predict_chain(df, method="residual", model=None, model_path=None):
         pred_dollar = np.where(prepared["is_call"] == 1, c_price, p_price)
 
     out = pd.Series(np.nan, index=df.index)
-    out.loc[prepared.index] = pred_dollar
+    out.loc[prepared["_orig_idx"].to_numpy()] = pred_dollar
     return out.to_numpy()
 
 

@@ -13,7 +13,7 @@ username = "kairogers"
 # ---- Settings: switch these on/off ----
 SAVE_FIG = False   # True saves the figure(s) to figures/
 
-df = multi_option_single_day(username, "2024-06-12", secid=110007, save=False, calc_q=True)
+df = multi_option_single_day(username, "2024-06-12", secid=108105, save=False, calc_q=True)
 spot = return_multi_day(username, "2023-10-01", "2024-12-31", lookback=0, save=False)
 
 #%% Calculating overall MSE for black scholes including and not including dividend
