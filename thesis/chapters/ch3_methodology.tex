@@ -1,17 +1,335 @@
 \chapter{Data, Methodology, and Experimental Design}
 \label{ch:methodology}
 
-\todo{4--5 pages: WRDS OptionMetrics and CBOE pipeline, Wednesday sampling, dividend-free American ETF filter, loss function choice \citep{christoffersen2004}, walk-forward validation, look-ahead leakage prevention, target formulations, and why Heston over SABR.}
+Chapter~\ref{ch:background} showed that every option pricing family has a distinct blind
+spot: Black--Scholes assumes flat volatility, Heston struggles to fit short-dated skews and
+long-dated wings simultaneously, decision trees output flat staircase steps with unusable
+hedging derivatives, and unconstrained neural networks ignore no-arbitrage laws. Prior
+empirical studies such as \citet{milyushkov2025} also tilted comparisons by feeding same-day
+implied volatility into machine learning models on randomly split chains, leaving Heston
+uncalibrated, and applying European formulas to American options across dividend dates. This
+chapter builds a single, leak-free experimental pipeline to test classical, machine learning,
+and physics-informed models head-to-head on equal terms.
 
-\section{Data Sources and Preprocessing}
+% =============================================================================
+\section{Data Sources, Scope, and Preprocessing}
+\label{sec:meth_data}
+% =============================================================================
+
+\paragraph{Institutional data pipeline.}
+Free web-scraped option data typically lacks historical interest-rate curves, clean closing
+quotes, and reliable dividend records. We therefore download all data through Wharton
+Research Data Services (WRDS) from institutional OptionMetrics and Chicago Board Options
+Exchange (CBOE) databases via \texttt{data\_import.py} (Table~\ref{tab:wrds_data_pipeline}).
+OptionMetrics supplies end-of-day option chains alongside zero-coupon interest-rate
+curves---risk-free rates from instruments paying a single lump sum at maturity. Because
+one-week and two-year borrowing rates differ, each option's risk-free rate $r$ is linearly
+interpolated from that day's curve to its exact calendar days to maturity. Daily underlying
+spot prices $S_t$ and simple returns $R_t$ come from \texttt{secprd\{year\}}, converted into
+additive log-returns $\ln(1 + R_t)$.
+
+For market-wide volatility expectations, \texttt{get\_vix()} queries the CBOE Volatility
+Index (VIX), which measures 30-day implied volatility on the S\&P~500 index. Quoted in
+percentage points ($20 = 20\%$), VIX is divided by $100$ and shifted forward by one trading
+day so date $t$ only sees date $t - 1$'s close. Two scope limits apply: WRDS OptionMetrics
+ends on \texttt{2025-08-29}, and because VIX tracks S\&P~500 options specifically, it is a
+matched volatility proxy only on \texttt{SPX}---serving merely as a rough market guide on
+individual sectors.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\caption{WRDS OptionMetrics and CBOE tables queried by \texttt{data\_import.py}, showing
+extracted fields and preprocessing rules.}
+\label{tab:wrds_data_pipeline}
+\begin{tabular}{@{}llp{7.8cm}@{}}
+\toprule
+WRDS Table & Key Fields Extracted & Role and Preprocessing Rule \\
+\midrule
+\texttt{optionm.opprcd\{year\}} & \texttt{optionid, exdate, cp\_flag, strike\_price, best\_bid, best\_offer, volume, open\_interest, impl\_volatility, delta, forward\_price} & End-of-day option chains (split by year). Divide \texttt{strike\_price} by $1{,}000$; set $\text{mid} = (\text{bid}+\text{offer})/2$ and $\tau = \text{days}/365$ (\texttt{T} in code). \\
+\texttt{optionm.secprd\{year\}} & \texttt{close, return} & Underlying closing spot $S_t = \lvert\text{close}\rvert$ and simple return $R_t$, converted to $\texttt{log\_return} = \ln(1 + R_t)$. \\
+\texttt{optionm.zerocd} & \texttt{days, rate} & Continuously compounded zero-coupon curve; linearly interpolated to each option's calendar \texttt{days} and divided by $100$. \\
+\texttt{optionm.idxdvd} & \texttt{rate} & Annualised continuous dividend yield $q$ (divided by $100$) for indices such as \texttt{SPX}. \\
+\texttt{optionm.distrd} & \texttt{ex\_date, amount, distr\_type, cancel\_flag} & ETF/stock cash distributions; keep uncancelled regular cash dividends (\texttt{distr\_type = '1'}, \texttt{cancel\_flag = '0'}), excluding specials and capital gains. \\
+\texttt{optionm.opinfd} & \texttt{exercise\_style} & Security exercise style (\texttt{'E'} European vs.\ \texttt{'A'} American). \\
+\texttt{cboe.cboe} & \texttt{vix} (\texttt{vixo, vixh, vixl}) & Daily VIX close divided by $100$ (\texttt{vix\_dec}) and shifted by $1$ trading day in \texttt{get\_vix()}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Benchmark datasets.}
+Our primary benchmark covers European calls and puts on the S\&P~500 index (\texttt{SPX},
+\texttt{secid = 108105}) across 2023: January--February 2023 form the initial machine
+learning warm-up pool, leaving $10$ out-of-sample test months ($44$ Wednesdays from
+\texttt{2023-03-01} to \texttt{2023-12-27}) totalling $702{,}009$ quotes, backed by a
+$252$-trading-day pre-2023 return lookback for 60-day historical and 252-day GJR-GARCH
+baselines. To test whether model rankings hold outside a broad index, our cross-sector
+benchmark evaluates all $11$ SPDR Sector ETFs (\texttt{XLB}--\texttt{XLY})---exchange-traded
+funds that track individual slices of the US economy such as Energy (\texttt{XLE}),
+Financials (\texttt{XLF}), and Technology (\texttt{XLK}) like ordinary shares---yielding $40$
+clean test weeks and $1{,}313$--$21{,}976$ quotes per ETF after dividend filtering.
+
+\paragraph{Quote cleaning, Heston calibration filter, and row alignment.}
+Exchanges quote two prices simultaneously: a lower \emph{bid} (what a dealer pays to buy) and
+a higher \emph{offer} (what a dealer charges to sell). Last-traded prices can be hours stale
+and bounce randomly between bid and offer (\emph{bid--ask bounce}), so we define market price
+as the closing mid-price $\text{mid} = (\texttt{best\_bid} + \texttt{best\_offer})/2$. We
+divide \texttt{strike\_price} by $1{,}000$, set $\tau = \text{days}/365$ (\texttt{T} in
+code), and drop dead or unquoted rows with $\texttt{best\_bid} \le 0$, $\tau \le 0$, or
+missing \texttt{impl\_volatility}. Tuesday Heston calibration
+(\texttt{prepare\_wrds\_chain}, \texttt{calibrate\_heston\_day}) applies a stricter liquidity
+screen so noisy quotes do not distort the five fitted parameters: traded contracts only
+($\texttt{volume} > 0$ or $\texttt{open\_interest} > 0$), uncrossed quotes
+($\texttt{best\_offer} > \texttt{best\_bid}$, since a selling price at or below the buying
+price signals a broken quote feed), $7 \le \text{days} \le 365$, and
+$K/S_t \in [0.80, 1.20]$. Following \texttt{load\_weekly\_prices}, our main $702{,}009$-quote
+scoreboard keeps only Wednesday rows that every classical method can price (requiring an
+exact Tuesday quote for \texttt{BS-Lag}). Meanwhile, our ML pipeline imputes missing Tuesday
+IVs via a spatial \texttt{cKDTree} so newly listed strikes remain usable during training, and
+the $30{,}895$ unquoted-Tuesday Wednesday contracts are evaluated separately in
+Chapter~\ref{ch:pinn}.
+
+\paragraph{Wednesday sampling.}
+Daily \texttt{SPX} chains total ${\sim}\,19$ million quotes (${\sim}\,7\text{\,GB}$/year),
+making daily walk-forward retraining intractable, while 1st-of-month sampling suffers from
+small sample size and month-end rebalancing noise. Via \texttt{wednesdays()}, we sample every
+Wednesday---falling back to Tuesday on Wednesday holidays and skipping if both are
+closed---giving uniform weekly spacing, minimal holidays, and direct comparability with
+prior literature.
+
+% =============================================================================
 \section{Handling Dividends and Exercise Styles}
-\begin{itemize}
-    \item \todo{Moved from Ch.~2 --- contrast S\&P~500 index dividends (hundreds of constituent firms paying across the year, closely matching a continuous dividend yield $q$ from \texttt{optionm.idxdvd}) against single stocks and the 11 SPDR Sector ETFs (American options with four discrete quarterly ex-dividend dates), explaining our dividend-free contract filter ($q = 0$) using Equation~\eqref{eq:bg_put_call_parity} / Section~\ref{sec:bg_options_stylized}.}
-\end{itemize}
-\section{Loss Functions and Evaluation Metrics}
-\begin{itemize}
-    \item \todo{Explain RMSE (\$), MdAE (\$), and MAPE (\%), and why dollar RMSE is the primary benchmark alongside basis points of spot ($10{,}000 \times \text{RMSE}/\bar{S}$) for cross-sector comparison.}
-    \item \todo{Moved from Ch.~2 --- explain loss-function alignment \citep{christoffersen2004} via first-order BSM Taylor expansion: a small volatility error $\hat{\sigma}_i - \sigma_i$ produces dollar error $\hat{V}_i - V_i \approx \mathcal{V}_i(\hat{\sigma}_i - \sigma_i)$, so $(\hat{V}_i - V_i)^2 \approx \mathcal{V}_i^2(\hat{\sigma}_i - \sigma_i)^2$. Unweighted IV MSE wastes capacity on $\$0.20$ deep-wing options ($\mathcal{V}_i \approx 0$) while neglecting high-vega ATM options; weighting training rows by clipped $\mathcal{V}_i^2$ aligns volatility-space training directly with dollar RMSE.}
-\end{itemize}
-\section{Validation Strategy and Leakage Prevention}
+\label{sec:meth_dividends}
+% =============================================================================
+
+Cash dividends reduce the share price when paid and separate our datasets by exercise style,
+connecting directly to Put--Call Parity \eqref{eq:bg_put_call_parity} in
+Section~\ref{sec:bg_options_stylized}.
+
+\paragraph{European S\&P~500 options.}
+\texttt{SPX} options are European and aggregate hundreds of firms paying dividends on
+different days throughout the year. Modelling payouts as a smooth continuous yield $q$ from
+\texttt{optionm.idxdvd} is therefore accurate. However, one circularity caveat must be noted
+honestly: OptionMetrics infers \texttt{idxdvd} from same-day option quotes via put--call
+parity, embedding subtle same-day market information (making 1-day-lagged $q$ a cleaner
+future refinement).
+
+\paragraph{American Sector ETFs and the dividend-free filter.}
+The $11$ SPDR Sector ETFs trade \emph{American} options and pay dividends in four discrete
+quarterly lumps, going \emph{ex-dividend} on the Monday after the third Friday of March,
+June, September, and December. Buyers on or after the ex-dividend morning miss that payout,
+so the share price drops overnight by roughly the dividend amount---making early call
+exercise right before the drop potentially optimal. Approximating payouts with a trailing
+12-month continuous yield $q_t = \ln(1 + D_{12\text{m},t}/S_t)$
+(\texttt{trailing\_dividend\_yield}) smears lumpy cash drops into a daily drip. Instead, we
+use the exact Section~\ref{sec:bg_options_stylized} result that when \emph{no} dividend falls
+before expiry ($q = 0$), early call exercise is never optimal ($C_t^{\text{Am}} =
+C_t^{\text{Eur}}$). Via \texttt{drop\_options\_over\_dividends}, we discard any contract with
+a regular cash ex-date in $(\text{date}, \text{exdate}]$ (an ex-date on \texttt{date} itself
+is already reflected in spot) and set $q = 0$ on \emph{both} Wednesday test chains and
+Tuesday Heston calibration chains (cached separately with \texttt{\_american}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{bs_american.png}
+\caption{Dividend-free American call check on Materials ETF \texttt{XLB}
+(\texttt{secid 110007}, $K = \$86$, expiry \texttt{2025-09-19}) from $88$ down to $21$ days
+to expiry (ending at the \texttt{2025-08-29} WRDS cutoff before September's ex-dividend
+date). Same-day implied-volatility Black--Scholes with $q = 0$ (pink) tracks American market
+mid-prices (blue dots) almost identically.}
+\label{fig:bs_american}
+\end{figure}
+
+Figure~\ref{fig:bs_american} verifies this on an American \texttt{XLB} call
+(\texttt{secid 110007}, $K = \$86$, expiry \texttt{2025-09-19}) across a dividend-free
+window: European Black--Scholes at implied volatility sits directly on the American market
+mid, whereas 60-day historical volatility overprices early on while a past volatility jump
+lingers in its window. Two honest caveats apply. First, \texttt{sector\_benchmark\_2023.py}
+includes puts alongside calls: at $q = 0$, European pricing is exact for American calls but
+an \emph{approximation} for American puts, neglecting the positive-rate ($r > 0$)
+early-exercise premium on deep-ITM puts (where exercising early hands the holder $\$K$ cash
+immediately to earn interest $r$, a small effect on short maturities). Second, dropping
+contracts crossing quarterly ex-dates removes ${\sim}\,4$ pre-ex-date weeks per year (leaving
+$40$ test weeks per ETF) and keeps mostly $< 90$-day contracts---explaining why Heston fits
+ETFs more tightly than 1--2~year \texttt{SPX} LEAPS (long-dated options).
+
+% =============================================================================
+\section{Loss Functions, Weighting, and Evaluation Metrics}
+\label{sec:meth_loss_metrics}
+% =============================================================================
+
+\paragraph{Error behaviour across option prices.}
+Because an option chain spans sub-dollar wing contracts and $\$1{,}000+$ deep-ITM contracts,
+different error metrics spotlight different regions. Figure~\ref{fig:errors_wrt_optionp}
+plots monthly \texttt{SPX} errors (2019--2023) across ten price buckets: dollar RMSE (left)
+rises from ${\sim}\,\$5\text{--}\$10$ on $\$0\text{--}\$1$ quotes to ${\sim}\,\$50\text{--}\$65$
+on $\$250\text{--}\$1{,}000$ quotes; Median Absolute Error (MdAE, middle) peaks mid-range on
+volatility-sensitive $\$25\text{--}\$100$ contracts before falling near $\$8$ above
+$\$1{,}000$ where known intrinsic value dominates; and Mean Absolute Percentage Error (MAPE,
+right) explodes above $400\%$ on $\$0\text{--}\$1$ options because a $\$0.45$ miss on a
+$\$0.10$ quote is a $450\%$ error.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{errors_wrt_optionp.png}
+\caption{Monthly \texttt{SPX} pricing error across market-price buckets
+(\texttt{2019-01-01} to \texttt{2023-12-31}) for Black--Scholes with zero-mean historical
+vol (orange), demeaned historical vol (red), and lagged VIX (green): RMSE (left) scales with
+price, MdAE (middle) peaks mid-range, and MAPE (right) blows up past $400\%$ on $\$0\text{--}\$1$
+wing quotes.}
+\label{fig:errors_wrt_optionp}
+\end{figure}
+
+We therefore report four complementary metrics over $N$ test quotes:
+\begin{equation}
+\begin{aligned}
+    \text{RMSE} &= \sqrt{\frac{1}{N}\sum_{i=1}^{N}\bigl(\hat{V}_i - V_i\bigr)^2},
+    &\qquad
+    \text{MdAE} &= \operatorname{median}_{1 \le i \le N}\bigl\lvert \hat{V}_i - V_i \bigr\rvert, \\[4pt]
+    \text{MAPE} &= \frac{100\%}{N}\sum_{i=1}^{N}\frac{\lvert \hat{V}_i - V_i \rvert}{V_i},
+    &\qquad
+    \text{RMSE}_{\text{bps}} &= 10{,}000 \times \frac{\text{RMSE}}{\bar{S}}.
+\end{aligned}
+\label{eq:meth_metrics}
+\end{equation}
+Dollar RMSE is our primary benchmark (matching literature convention and penalising costly
+tail misses), MdAE measures the typical miss, and MAPE monitors cheap wings. For fair
+cross-sector comparison between low-priced ETFs (\texttt{XLF} $\bar{S} \approx \$33$) and
+\texttt{SPX} ($\bar{S} \approx \$4{,}326$), $\text{RMSE}_{\text{bps}}$ expresses error in
+basis points of mean spot ($100\,\text{bps} = 1\%$ of $\bar{S}$).
+
+\paragraph{Loss-function alignment.}
+\citet{christoffersen2004} showed that training and evaluation objectives must match. When a
+model predicts implied volatility $\hat{\sigma}_i$ and prices via Black--Scholes, a
+first-order Taylor expansion gives
+\begin{equation}
+    \hat{V}_i - V_i \approx \mathcal{V}_i\bigl(\hat{\sigma}_i - \sigma_i\bigr)
+    \quad \Longrightarrow \quad
+    \bigl(\hat{V}_i - V_i\bigr)^2 \approx \mathcal{V}_i^2\bigl(\hat{\sigma}_i - \sigma_i\bigr)^2,
+    \label{eq:meth_vega_taylor}
+\end{equation}
+where Vega $\mathcal{V}_i = \partial V_{\text{BS}}/\partial\sigma$ is dollar sensitivity to
+volatility. Unweighted IV MSE treats a $1\%$ volatility miss on a $\$0.15$ wing option
+($\mathcal{V}_i \approx 0$) equally to an $\$80$ ATM option (large $\mathcal{V}_i$).
+\texttt{compute\_vega\_weights} instead weights training rows by clipped squared Vega,
+\begin{equation}
+    \tilde{w}_i = \operatorname{clip}\!\left(
+        \left(\frac{\mathcal{V}_i}{\operatorname{med}(\mathcal{V})}\right)^{\!2},\;
+        0.05,\; 20.0
+    \right),
+    \qquad
+    w_i = \frac{\tilde{w}_i}{\frac{1}{N_{\text{tr}}}\sum_{j=1}^{N_{\text{tr}}}\tilde{w}_j},
+    \label{eq:meth_vega_weights}
+\end{equation}
+computed strictly on training rows. Dividing by $\operatorname{med}(\mathcal{V})$ keeps the
+clip thresholds scale-free across cheap ETFs and \texttt{SPX}, while mean-$1$ normalisation
+leaves learning rates unchanged; the $0.05$ floor prevents wing MAPE blow-ups, and the $20.0$
+cap stops rare long-dated ATM contracts from monopolising gradients.
+
+\paragraph{Regime grid and timing.}
+We also evaluate RMSE across an $8 \times 8 = 64$-cell grid of moneyness
+($[0.5, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.5]$) by maturity
+($[0, 7, 15, 30, 60, 90, 180, 365, 730]$ days, requiring $n \ge 20$ quotes to plot a cell
+winner), alongside cumulative wall-clock \texttt{Train~s} and \texttt{Pred~s} excluding
+downloads and cache I/O \verify{insert exact CPU/RAM/GPU hardware specifications}.
+
+% =============================================================================
+\section{Validation Strategy, Leakage Prevention, and Target Formulations}
+\label{sec:meth_validation}
+% =============================================================================
+
+\paragraph{Expanding walk-forward versus random splitting.}
+All ${\sim}\,16{,}000$ \texttt{SPX} quotes on a Wednesday share the same volatility surface
+and macro state. A random 80/20 split \citep{milyushkov2025} places a Wednesday $K = \$4{,}200$
+test option beside training quotes from that \emph{same afternoon} at $K = \$4{,}195$ and
+$\$4{,}205$, leaking the day's smile. We instead use an expanding monthly walk-forward:
+models train on January--February 2023 to test March, expand to January--March to test April,
+and repeat across $10$ monthly retrains through December. Early stopping holds out the
+\emph{latest $15\%$ of unique training dates} chronologically (never random rows), with
+\texttt{StandardScaler}s fitted strictly on the inner $85\%$ training dates.
+
+\paragraph{Strict 1-day cutoff and non-leaking features.}
+Upgrading an initial prototype (Round~1) that lagged ML by one week while Heston used
+Tuesday's close, our unified Round~2 protocol gives \emph{every} model the exact same
+1-trading-day cutoff (Tuesday close $\to$ Wednesday close). Each quote pairs Wednesday
+contract terms ($K/S_t$, $\ln(K/F)$, $\tau$, $r$, $q$, \texttt{is\_call}) with Tuesday's
+1-day log-return $\texttt{spot\_ret} = \ln(S_t/S_{t-1})$ and 1-month ATM implied volatility
+\texttt{atm\_iv\_lag}. When lagged quotes are allowed, \texttt{iv\_lag} matches yesterday's
+exact \texttt{optionid}; if newly listed, separate call and put 2D \texttt{cKDTree} spatial
+trees impute the nearest Tuesday neighbour in $(\ln(K/F), \sqrt{\tau})$ space (flagging
+$\texttt{is\_new} = 1$) and compute signed Black--Scholes \texttt{delta\_lag}. Using
+$\sqrt{\tau}$ reflects Brownian diffusion: price spread grows as $\sigma\sqrt{\tau}$, so an
+extra week shifts $\sqrt{\tau}$ nearly six times more between $7$ and $14$ days than between
+$365$ and $372$ days, stretching short maturities where option risk evolves fastest.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\caption{The three 1-day-lagged experimental regimes on SPX 2023 (Tuesday close $\to$
+Wednesday close).}
+\label{tab:experimental_regimes}
+\begin{tabular}{@{}lllp{6.8cm}@{}}
+\toprule
+Experimental Regime & Models Covered & Inputs & Tuesday Information \& Target \\
+\midrule
+1.\ With 1-day \texttt{iv\_lag} & RF, HistGBM, MLP, LSTM, GAN & $11$ & Base $8$ features + contract \texttt{iv\_lag}, \texttt{delta\_lag}, \texttt{is\_new}; predicts IV change $\sigma_i - \sigma_{i,\text{lag}}$. \\
+\addlinespace[3pt]
+2.\ Base quote-free & RF, HistGBM, MLP, LSTM, GAN & $8$ & Hides \texttt{iv\_lag}, \texttt{delta\_lag}, \texttt{is\_new} (new/illiquid contracts); predicts $\sigma_i$ from geometry + \texttt{atm\_iv\_lag}, \texttt{spot\_ret}. \\
+ & \texttt{PINN-Pure}, \texttt{PINN-Hyb} & $9$ & $(\ln(S_t/K), \tau, r, q)$ + Tuesday's $5$ Heston knobs $(v_0, \kappa, \theta, \xi, \rho)$. \\
+\addlinespace[3pt]
+3.\ Matched-info quote-free & \texttt{RF+}, \texttt{GBM+}, \texttt{MLP+}, \texttt{LSTM+}, \texttt{GAN+} & $13$ & Base $8$ features + Tuesday's $5$ Heston knobs. \\
+ & \texttt{PINN-Hyb+} & $11$ & $9$ Heston inputs + \texttt{atm\_iv\_lag} and \texttt{spot\_ret}. \\
+ & \texttt{GBM+Surf} (control) & $10$ & Base $8$ + Tuesday 6m--1m ATM slope and put--call skew ($0\text{\,s}$ calibration). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:experimental_regimes} separates our three information regimes. Regime~1
+re-prices liquid contracts with yesterday's quote, while Regime~2 hides contract quotes to
+mimic newly listed, illiquid, or over-the-counter strikes. Notice, however, an asymmetry in
+Regime~2: Heston and the PINNs receive Tuesday's five calibrated Heston knobs (summarising
+yesterday's whole-surface slope and skew) without \texttt{atm\_iv\_lag} or \texttt{spot\_ret},
+whereas base quote-free ML sees those two mood numbers without Heston's five knobs. Regime~3
+(\texttt{ablation\_heston\_features.py}) gives both sides the full union of Tuesday market
+summaries---alongside the zero-calibration \texttt{GBM+Surf} control---so any remaining gap
+reflects model design alone.
+
+\paragraph{Target formulations, model parity, and protocol guardrail.}
+As \texttt{SPX} climbed from ${\sim}\,\$3{,}800$ to ${\sim}\,\$4{,}750$ in 2023, an identical
+$2\%$-of-spot ATM call rose from $\$76$ to $\$95$, breaking raw-dollar trees that cannot
+extrapolate above past training prices. We compare three scale-free targets: normalised price
+$\texttt{price\_over\_S} = V_i/S_t$, normalised BSM residual
+$(V_i - V_{i,\text{BS}})/S_t$, and implied volatility (\texttt{iv} / \texttt{iv\_direct})
+decoded through BSM \eqref{eq:bg_bsm_call}. Decoding $\hat{\sigma}_i$ through BSM guarantees
+put--call parity and acts as a low-vega shock absorber in the wings: on a $\$1{,}000$
+deep-ITM option, even a $0.5\%$ step slip in direct $V_i/S_t$ costs $\$20+$, whereas BSM
+locks in exact intrinsic value and multiplies any volatility error by $\mathcal{V}_i \approx 0$.
+For architectural parity, MLP, LSTM,
+GAN, and all PINNs share a $128\text{--}128\text{--}64$ \texttt{SiLU} backbone, while RF and
+HistGBM share \texttt{min\_samples\_leaf = 10}. Finally, readers must not mix our partner's
+separate calls-only random-horizon SPX NN study (\texttt{test\_ml\_models\_spx.py}, $\$5.26$
+vs.\ $\$6.35$ sticky-strike on $39{,}813$ sampled pairs) into our $702{,}009$-quote weekly
+Wednesday calls-and-puts benchmark.
+
+% =============================================================================
 \section{Why Heston Over SABR}
+\label{sec:meth_heston_vs_sabr}
+% =============================================================================
+% NOTE: candidate to move into Ch. 2 Sec. 2.3 if preferred
+
+Although the SABR (Stochastic Alpha, Beta, Rho) model \citep{hagan2002} is another standard
+stochastic-volatility benchmark, Heston \citep{heston1993} fits our design far better for
+four reasons. First, Heston calibrates the entire strike--maturity surface globally with five
+daily parameters $(v_0, \kappa, \theta, \xi, \rho)$, whereas SABR lacks mean reversion and
+fits each expiry slice separately---requiring dozens of daily parameters plus ad-hoc maturity
+interpolation out of sample. Second, Heston's Fourier pricing is exact across our full
+$7\text{--}730$-day, $K/S_t \in [0.5, 1.5]$ domain, whereas Hagan's short-time asymptotic
+SABR formula degrades past $\tau > 1$~year and can imply negative butterfly probability
+densities (assigning negative probability to landing near certain deep-wing strikes). Third,
+Heston's $\kappa(\theta - v_t)$ drift builds in the volatility clustering and mean reversion
+characteristic of equity indices, whereas SABR was designed primarily for single-expiry
+interest-rate and foreign-exchange smiles. Fourth, five-parameter Heston bridges directly to
+both Rough Heston (Section~\ref{sec:rough_heston}) and the nine-dimensional Heston PDE solved
+by our PINNs (Chapter~\ref{ch:pinn}).
