@@ -103,7 +103,6 @@ financial returns depart from Gaussianity in four universal \emph{stylized facts
 \label{sec:bg_bsm}
 % =============================================================================
 
-\paragraph{Core idea: cancelling risk via delta hedging.}
 \citet{blackscholes1973} showed that pricing an option does not require knowing the stock's
 subjective expected drift $\mu$, because \emph{delta hedging} cancels first-order price risk
 \citep{hull2021}. If a dealer sells $100$ calls that gain $\$0.50$ per $\$1$ stock rise
@@ -182,7 +181,6 @@ models to explain the smile.
 \label{sec:bg_heston}
 % =============================================================================
 
-\paragraph{Core idea: random, mean-reverting volatility.}
 To produce a volatility smile from asset dynamics rather than varying $\sigma$ ad hoc by
 strike, \citet{heston1993} lets instantaneous variance $v_t = \sigma_t^2$ fluctuate via
 three mechanisms: (i)~a restoring pull toward long-run mean $\theta$ at speed $\kappa$
@@ -190,7 +188,7 @@ three mechanisms: (i)~a restoring pull toward long-run mean $\theta$ at speed $\
 and (iii)~spot--variance correlation $\rho \in (-1, 1)$ (with $\rho < 0$ raising volatility
 during sell-offs to generate downward skew).
 
-\paragraph{Coupled SDEs, PDE, and Fourier pricing workflow.}
+\paragraph{Coupled SDEs, PDE, and Fourier pricing.}
 Under $\QQ$, spot $S_t$ and variance $v_t$ obey \citep{heston1993, rouah2013}:
 \begin{align}
     \dd S_t &= (r - q) S_t \dd t + \sqrt{v_t}\, S_t \dd W_t^{(1)},
@@ -207,8 +205,7 @@ $\xi$ and keeps $v_t > 0$ strictly.
 Cancelling two random shocks ($\dd W_t^{(1)}$ and $\dd W_t^{(2)}$) requires hedging with
 both the underlying asset and a second reference option \citep{rouah2013}. Two-variable
 It\^o expansion of $V(S_t, v_t, t)$ adds $(\dd v_t)^2 = \xi^2 v_t \dd t$ and the correlated
-cross-term $\dd S_t \dd v_t = \rho\xi v_t S_t \dd t$; equating riskless growth to $r$
-(absorbing linear volatility risk premia into calibrated $\kappa, \theta$) gives the Heston
+cross-term $\dd S_t \dd v_t = \rho\xi v_t S_t \dd t$; equating riskless growth to $r$ gives the Heston
 PDE:
 \begin{equation}
     \frac{\partial V}{\partial t}
@@ -241,41 +238,29 @@ smile as $\tau \to 0$, underpredicting steep short-maturity market skew.
 \label{sec:bg_rough_heston}
 % =============================================================================
 
-\paragraph{Core idea: why real volatility is ``rough''.}
-\citet{gatheral2018} showed that empirical log-volatility changes over lag $\Delta$ scale as
-$\EE\bigl[\lvert \ln\sigma_{t+\Delta} - \ln\sigma_t \rvert^m\bigr] \propto \Delta^{m H}$
-($m > 0$), where the \emph{Hurst exponent} $H \in (0, 1)$ measures smoothness. Brownian
-motion has independent steps scaling as $\Delta^{0.5}$ ($H = 0.5$), whereas $H < 0.5$ means
-steps tend to reverse each other in jagged bursts. Real equity indices exhibit $H \approx
-0.1$ \citep{gatheral2018}. Over a short horizon $\tau$, log-price moves scale like Brownian
-$\tau^{1/2}$ while rough volatility moves scale as $\tau^H$, so ATM skew (the ratio of
-volatility change to log-price change) scales as
+Gatheral et al.\ (2018) show that empirical log-volatility changes over lag $\Delta$ scale as
 \begin{equation}
-    \EE\bigl[\lvert \ln\sigma_{t+\Delta} - \ln\sigma_t \rvert^m\bigr] \propto \Delta^{m H},
-    \qquad
-    \text{ATM Skew} \sim \frac{\Delta\sigma}{\Delta\ln S}
-    \propto \frac{\tau^H}{\tau^{1/2}} = \tau^{H - 1/2}.
-    \label{eq:bg_rough_scaling}
+    \mathbb{E}\!\left[\left|\ln \sigma_{t+\Delta} - \ln \sigma_t\right|^m\right] \propto \Delta^{mH} \qquad (m > 0),
+    \label{eq:log-vol-scaling}
 \end{equation}
-Standard Heston ($H = 0.5$) gives $\tau^0 = 1$ (flat as $\tau \to 0$), whereas $H \approx
-0.1$ gives $\tau^{-0.4}$, naturally steepening near expiry without jump parameters.
+where the \emph{Hurst exponent} $H \in (0, 1)$ measures smoothness. Brownian motion has independent steps ($H = 0.5$, scaling as $\Delta^{0.5}$), whereas $H < 0.5$ means steps tend to reverse in jagged bursts; equity indices typically exhibit $H \approx 0.1$ (Gatheral et al., 2018).
+
+\paragraph{Short-maturity ATM skew.}
+ATM skew, $\psi(\tau) = \bigl|\partial_k \sigma_{\mathrm{BS}}(k, \tau)\bigr|_{k=0}$ ($k = \ln(K/S_0)$), measures how sharply the smile tilts at its center ($K = S_0$) for maturity $\tau$. Over a short horizon $\tau$ (for correlation $\rho \neq 0$), log-price moves scale like $\tau^{1/2}$ while rough volatility moves scale like $\tau^{H}$, giving the heuristic
+\begin{equation*}
+    \text{Slope} = \frac{\text{change in volatility}}{\text{change in log-price}} \approx \frac{\Delta \sigma}{\Delta \ln S} \propto \frac{\tau^{H}}{\tau^{1/2}} = \tau^{H - 1/2}.
+\end{equation*}
+Thus standard Heston ($H = 0.5$) gives $\tau^0 = 1$: the smile still tilts, but its steepness plateaus as $\tau \to 0$. At $H \approx 0.1$, skew scales as $\tau^{-0.4}$, tilting sharply near expiry without jump parameters.
 
 \paragraph{Power-law memory and trade-off.}
-Integrating Heston's SDE \eqref{eq:bg_heston_sde_v} gives every past shock at $s < t$ weight
-$1$. \citet{eleuch2019} replace this with a power-law memory kernel of order $\alpha = H +
-\tfrac{1}{2} \in (\tfrac{1}{2}, 1)$:
+In integral form, Heston's SDE~(2.8) multiplies every past drift and shock term by a flat weighting kernel of~$1$. El Euch and Rosenbaum (2019) instead define a new \emph{stochastic Volterra} integral model with a fractional kernel of order $\alpha = H + \frac{1}{2} \in (\frac{1}{2}, 1]$:
 \begin{equation}
-    v_t = v_0
-          + \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1}\,\kappa(\theta - v_s)\dd s
-          + \frac{1}{\Gamma(\alpha)}\int_0^t (t - s)^{\alpha - 1}\,\xi\sqrt{v_s}\dd W_s^{(2)},
-    \label{eq:bg_rough_volterra}
+    v_t = v_0 + \frac{1}{\Gamma(\alpha)} \int_0^t (t - s)^{\alpha - 1} \kappa(\theta - v_s)\,\mathrm{d}s + \frac{1}{\Gamma(\alpha)} \int_0^t (t - s)^{\alpha - 1} \xi\sqrt{v_s}\,\mathrm{d}W_s^{(2)}.
+    \label{eq:rough-heston}
 \end{equation}
-which recovers standard Heston at $H = 0.5$ ($\alpha = 1$) and heavily weights recent shocks
-($\alpha - 1 \approx -0.4$) when $H < 0.5$. Rough Heston still prices options via an FFT
-characteristic function (Appendix~\ref{app:fourier}), but because $v_t$ now remembers its
-entire past path, Heston's closed-form Fourier formula is replaced by a time-stepping
-numerical fractional solver, multiplying runtime roughly tenfold
-(Section~\ref{sec:rough_heston}).
+At $H = 0.5$ ($\alpha = 1$), $\Gamma(1) = 1$ and $(t - s)^0 = 1$, recovering standard Heston. At $H \approx 0.1$ ($\alpha - 1 \approx -0.4$), the kernel spikes near $s = t$ (heavily weighting recent shocks) and decays slowly for older ones. Rough Heston still prices options via an FFT characteristic function (Appendix~A), but because $v_t$ now depends on its entire history (non-Markovian), the closed-form Riccati ODE becomes a fractional Riccati equation solved by time-stepping, multiplying runtime roughly tenfold (Section~4.5).
+
+
 
 % =============================================================================
 \section{Machine Learning and Physics-Informed Neural Networks}
@@ -381,42 +366,3 @@ and Heston across $1{,}087$ Apple (\texttt{AAPL}) calls, reporting ML MSEs
     \item \textbf{No regime, sector, or PINN analysis:} One stock on one day cannot test
     volatility shifts, moneyness wings, sectors, or PINNs.
 \end{enumerate}
-
-\begin{table}[htbp]
-\centering
-\footnotesize
-\setlength{\tabcolsep}{4.5pt}
-\caption{Side-by-side summary of the option-pricing model families compared in this
-dissertation.}
-\label{tab:bg_model_families}
-\begin{tabular}{@{}lllll@{}}
-\toprule
-Model family & Models evaluated & No-arbitrage physics & Greeks smoothness & Main weakness \\
-\midrule
-Classical PDE / SDE
-    & BSM, Heston, Rough Heston
-    & Exact by construction
-    & Exact / FFT grid\textsuperscript{a}
-    & Rigid assumptions; Heston/Rough slow to calibrate \\
-Pure ML (trees)
-    & Random Forest, HistGBM
-    & None (unless BSM-IV)
-    & Flat steps ($0$ / jumps)
-    & Poor outside training range; unusable raw Greeks \\
-Pure ML (neural)
-    & MLP, LSTM, GAN
-    & None (unless BSM-IV)
-    & Smooth ($C^\infty$ with SiLU)
-    & Data-hungry black box; overfits thin option chains \\
-Physics-informed
-    & Pure-Physics \& Hybrid PINN
-    & Soft PDE + boundary loss
-    & Smooth (\texttt{autograd})
-    & Slow PDE training; inherits PDE assumptions \\
-\bottomrule
-\multicolumn{5}{@{}l@{}}{\scriptsize \textsuperscript{a}Direct Heston quadrature gives smooth Greeks, whereas linear interpolation across a single Carr--Madan FFT strike grid produces spiky finite-difference $\Gamma$.}
-\end{tabular}
-\end{table}
-
-Table~\ref{tab:bg_model_families} shows why no single paradigm wins everywhere, motivating
-the leak-free walk-forward benchmark in Chapter~\ref{ch:methodology}.
