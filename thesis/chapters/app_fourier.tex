@@ -1,10 +1,26 @@
-\chapter{Fourier Pricing Formulas for Heston and Rough Heston}
+\chapter{Pricing Formula Details: BSM, Heston, and Rough Heston}
 \label{app:fourier}
 
-This appendix records the exact closed-form and fractional characteristic-function formulas
-implemented in \texttt{source/classical\_models/Heston/heston.py} and
-\texttt{rough\_heston.py}, complementing the conceptual overview in
-Sections~\ref{sec:bg_heston}--\ref{sec:bg_rough_heston} and Chapter~\ref{ch:classical}.
+This appendix records the exact Black--Scholes--Merton $d_1, d_2$ definitions and the
+closed-form and fractional characteristic-function formulas implemented in
+\texttt{source/classical\_models/Heston/heston.py} and \texttt{rough\_heston.py},
+complementing Sections~\ref{sec:bg_bsm}--\ref{sec:bg_rough_heston} and
+Chapter~\ref{ch:classical}.
+
+% =============================================================================
+\section{Black--Scholes--Merton $d_1$ and $d_2$ Definitions}
+\label{sec:app_bsm_d12}
+% =============================================================================
+
+In the Black--Scholes--Merton closed-form formulas \eqref{eq:bg_bsm_call} of
+Section~\ref{sec:bg_bsm}, the standardized log-moneyness terms $d_1$ and $d_2$ are
+\begin{equation}
+    d_1 = \frac{\ln(S_t / K) + \bigl(r - q + \tfrac{1}{2}\sigma^2\bigr)\tau}{\sigma\sqrt{\tau}},
+    \qquad
+    d_2 = d_1 - \sigma\sqrt{\tau}
+        = \frac{\ln(S_t / K) + \bigl(r - q - \tfrac{1}{2}\sigma^2\bigr)\tau}{\sigma\sqrt{\tau}}.
+    \label{eq:app_bsm_d12}
+\end{equation}
 
 % =============================================================================
 \section{Standard Heston Characteristic Function and Inversion}
@@ -81,7 +97,7 @@ Two numerical Fourier inversions recover European call prices $C_t$ from
 \label{sec:app_rough_cf}
 % =============================================================================
 
-Under the Rough Heston power-law memory process \eqref{eq:bg_rough_volterra} with Hurst
+Under the Rough Heston power-law memory process \eqref{eq:rough-heston} with Hurst
 exponent $H \in (0, 0.5)$ and fractional order $\alpha = H + \tfrac{1}{2} \in
 (\tfrac{1}{2}, 1)$, \citet{eleuch2019} proved that the log-spot characteristic function
 retains an exponential form:

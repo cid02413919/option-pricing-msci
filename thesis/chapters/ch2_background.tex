@@ -152,13 +152,15 @@ T) \mid S_t]$. Under $x = \ln(S/K)$ and $\tau = T - t$, \eqref{eq:bg_bsm_pde} re
 heat equation, giving closed-form European call and put solutions:
 \begin{equation}
     C_{\text{BS}} = S_t e^{-q\tau}\Phi(d_1) - K e^{-r\tau}\Phi(d_2),
-    \quad
+    \qquad
     P_{\text{BS}} = K e^{-r\tau}\Phi(-d_2) - S_t e^{-q\tau}\Phi(-d_1),
-    \quad
-    d_{1,2} = \frac{\ln(S_t/K) + (r - q \pm \tfrac{1}{2}\sigma^2)\tau}{\sigma\sqrt{\tau}},
     \label{eq:bg_bsm_call}
 \end{equation}
-where $\Phi(\cdot)$ is the standard normal CDF. Trading desks also differentiate $V$ to
+where $\Phi(\cdot)$ is the standard normal CDF, and $d_1, d_2$ (written out explicitly in
+Appendix~\ref{app:fourier}) are standardized log-moneyness variables measuring how far the
+asset sits above the strike in units of total volatility $\sigma\sqrt{\tau}$: $\Phi(d_2)$ is
+the risk-neutral probability that a call finishes in the money ($S_T > K$), while
+$\Phi(d_1)$ weights the expected asset payoff accordingly. Trading desks also differentiate $V$ to
 obtain hedging sensitivities (\emph{Greeks}): \emph{Delta} ($\Delta = \partial V/\partial S$,
 the share hedge ratio), \emph{Gamma} ($\Gamma = \partial^2 V/\partial S^2$, curvature
 governing how rapidly $\Delta$ shifts), and \emph{Vega} ($\mathcal{V} = \partial V/\partial
@@ -258,7 +260,7 @@ In integral form, Heston's SDE~(2.8) multiplies every past drift and shock term 
     v_t = v_0 + \frac{1}{\Gamma(\alpha)} \int_0^t (t - s)^{\alpha - 1} \kappa(\theta - v_s)\,\mathrm{d}s + \frac{1}{\Gamma(\alpha)} \int_0^t (t - s)^{\alpha - 1} \xi\sqrt{v_s}\,\mathrm{d}W_s^{(2)}.
     \label{eq:rough-heston}
 \end{equation}
-At $H = 0.5$ ($\alpha = 1$), $\Gamma(1) = 1$ and $(t - s)^0 = 1$, recovering standard Heston. At $H \approx 0.1$ ($\alpha - 1 \approx -0.4$), the kernel spikes near $s = t$ (heavily weighting recent shocks) and decays slowly for older ones. Rough Heston still prices options via an FFT characteristic function (Appendix~A), but because $v_t$ now depends on its entire history (non-Markovian), the closed-form Riccati ODE becomes a fractional Riccati equation solved by time-stepping, multiplying runtime roughly tenfold (Section~4.5).
+Here $t$ is the current time at which variance $v_t$ is evaluated, and $s \in [0, t]$ is the integration variable indexing past times up to $t$, so $t - s$ measures how long ago each past shock occurred. At $H = 0.5$ ($\alpha = 1$), $\Gamma(1) = 1$ and $(t - s)^0 = 1$, recovering standard Heston. At $H \approx 0.1$ ($\alpha - 1 \approx -0.4$), the kernel spikes near $s = t$ (heavily weighting recent shocks) and decays slowly for older ones. Rough Heston still prices options via an FFT characteristic function (Appendix~A), but because $v_t$ now depends on its entire history (non-Markovian), the closed-form Riccati ODE becomes a fractional Riccati equation solved by time-stepping, multiplying runtime roughly tenfold (Section~4.5).
 
 
 
